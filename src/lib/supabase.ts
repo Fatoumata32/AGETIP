@@ -10,6 +10,22 @@ export const supabase = supabaseUrl && supabasePublishableKey
       auth: {
         persistSession: true,
         autoRefreshToken: true,
+        storage: {
+          getItem: (key: string) => {
+            const rememberSession = localStorage.getItem('agetip_remember_session') === 'true'
+            const selectedStorage = rememberSession ? localStorage : sessionStorage
+            return selectedStorage.getItem(key)
+          },
+          setItem: (key: string, value: string) => {
+            const rememberSession = localStorage.getItem('agetip_remember_session') === 'true'
+            const selectedStorage = rememberSession ? localStorage : sessionStorage
+            selectedStorage.setItem(key, value)
+          },
+          removeItem: (key: string) => {
+            localStorage.removeItem(key)
+            sessionStorage.removeItem(key)
+          },
+        },
       },
     })
   : null

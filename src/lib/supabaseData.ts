@@ -278,6 +278,8 @@ export async function uploadReferenceDocument(file: File, userId: string, extrac
     pdf: 'application/pdf',
     doc: 'application/msword',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    md: 'text/markdown',
+    markdown: 'text/markdown',
     txt: 'text/plain',
   }[extension ?? ''] ?? 'application/octet-stream')
   const path = `${userId}/${crypto.randomUUID()}-${safeName}`
@@ -352,7 +354,8 @@ export async function findDocumentContext(documents: ReferenceDocument[], questi
     const response = await fetch(data.signedUrl)
     if (!response.ok) throw new Error(`Impossible de lire l’index texte de ${document.name}.`)
     const text = await response.text()
-    const paragraphs = text.match(/[\s\S]{1,900}(?:\s|$)/g) ?? []
+    const paragraphs = text.split(/\n\s*\n/)
+      .flatMap(block => block.length <= 900 ? [block] : block.match(/[\s\S]{1,900}(?:\s|$)/g) ?? [])
     return paragraphs.map(paragraph => ({
       name: document.name,
       paragraph: paragraph.trim(),

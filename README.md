@@ -28,9 +28,9 @@ Les variables `VITE_*` sont exposées au navigateur. N’y mettre que l’URL du
 
 ### Activer Supabase
 
-1. Le schéma initial et `202610280001_app_records.sql` sont déjà appliqués sur le projet actuel. Appliquer `supabase/migrations/202610280002_workspace_features.sql`, puis `supabase/migrations/202611100001_personnel_directory.sql` dans le SQL Editor. La seconde migration active le répertoire partagé du personnel.
-2. Dans Authentication, activer l’inscription par e-mail et configurer les URL de redirection utilisées par l’application.
-3. Créer un compte dans l’application et attribuer les rôles nécessaires dans `public.user_profiles`. Les nouveaux comptes ont le rôle `reader` par défaut.
+1. Le schéma initial et `202610280001_app_records.sql` sont déjà appliqués sur le projet actuel. Appliquer, dans l’ordre, `supabase/migrations/202610280002_workspace_features.sql`, `supabase/migrations/202611100001_personnel_directory.sql`, `supabase/migrations/202611100002_admin_auth_recovery.sql` et `supabase/migrations/202611130001_password_reset_approvals.sql`.
+2. Dans Authentication, activer la confirmation par e-mail, configurer un fournisseur SMTP opérationnel, puis définir l’URL du site et les URL de redirection autorisées pour l’application et les confirmations/réinitialisations. Le service e-mail de test Supabase est limité et n’est pas destiné à l’envoi fiable en production.
+3. Les nouveaux comptes ont le rôle `reader` par défaut. La migration `202611100002_admin_auth_recovery.sql` attribue le rôle administrateur au compte `fatoumata@agetip.sn` s’il existe déjà, et lui donnera ce rôle lors de sa création s’il n’existe pas encore. Le mot de passe reste le mot de passe normal du compte Supabase. L’administratrice reçoit le lien de récupération directement ; les autres adresses AGETIP soumettent une demande qui doit être approuvée depuis **Paramètres** avant l’envoi du lien. La migration `202611130001_password_reset_approvals.sql` crée la file sécurisée de demandes.
 
 Dans **Paramètres**, le bouton **Transférer les données locales** importe les enregistrements présents dans le `localStorage` de ce navigateur, sans écraser ceux déjà présents dans Supabase et sans effacer la copie locale. Les documents binaires ne sont pas inclus dans ce transfert.
 
@@ -43,7 +43,7 @@ ollama pull qwen2.5:3b
 ```
 
 2. Vérifier `OLLAMA_BASE_URL` et `OLLAMA_MODEL` dans `.env.local`, puis démarrer le backend avec `npm run dev:all`. Pour un déploiement, le backend doit pouvoir joindre Ollama sur son réseau.
-3. Les administrateurs et techniciens peuvent charger des documents PDF, Word ou texte dans le bucket privé `agetip-documents`. Le texte extrait est conservé dans ce bucket privé. L’assistant recherche les passages pertinents et les envoie au serveur Ollama local ; les réponses affichent les noms des documents utilisés.
+3. Les administrateurs et techniciens peuvent charger des documents Markdown, PDF, Word ou texte dans le bucket privé `agetip-documents`. Le texte extrait est conservé dans ce bucket privé. L’assistant recherche les passages pertinents et les envoie au serveur Ollama local ; les réponses affichent les noms des documents utilisés. Cette base documentaire complète le modèle (RAG) sans réentraîner ses poids.
 
 Les utilisateurs authentifiés peuvent lire les documents. Le chargement et la suppression sont réservés aux administrateurs et techniciens par les politiques RLS. Les données métier, préférences, historiques et métadonnées sont stockés dans `public.app_records`; profils et rôles restent dans `public.user_profiles`.
 

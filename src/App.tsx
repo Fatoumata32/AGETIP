@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   AirVent, AlertTriangle, ArrowDownToLine, Bell, BookOpenText, Boxes, CalendarDays,
-  Check, CheckCheck, ChevronDown, ChevronRight, CloudUpload, Computer, FileChartColumn, FileText,
+  Check, CheckCheck, ChevronDown, ChevronRight, CloudUpload, Computer, Eye, EyeOff, FileChartColumn, FileText,
   Filter, Home, LogOut, Menu, Monitor, Pencil, Plus, Printer, Search, Settings, ShieldCheck, UserRound, UsersRound,
   Snowflake, Sparkles, Upload, Wrench, X,
 } from 'lucide-react'
@@ -31,6 +31,7 @@ import { printIncidentSheet } from './incidentPrint'
 import InvoiceImportDialog from './InvoiceImportDialog'
 import { invoicePeriodKey, invoicePeriodLabel, type InvoiceImportCandidate } from './invoiceImport'
 import PersonnelDirectory from './PersonnelDirectory'
+import PasswordResetRequests from './PasswordResetRequests'
 
 type Section = 'Tableau de bord' | ModuleName | 'Personnel' | 'Rapports' | 'Assistant IA' | 'Documents et outils' | 'Paramètres'
 type ReportType = 'Rapport général' | 'Factures SONATEL' | 'Incidents' | 'Cartouches (stock)' | 'Parc informatique' | 'Climatiseurs' | 'Maintenances' | 'Rapport consolidé'
@@ -485,7 +486,6 @@ function Workspace({ session }: { session: Session | null }) {
     const day = incident.reportedAt.slice(0, 10)
     return day >= reportPeriod.start && day <= reportPeriod.end
   })
-  const monthInvoices = operationalRecords['Factures SONATEL'].filter(invoice => invoice.date.slice(0, 7) === localDateValue().slice(0, 7))
   const reportRangeLabel = validReportPeriod ? `${dateLabel(new Date(`${reportPeriod.start}T12:00:00`))} – ${dateLabel(new Date(`${reportPeriod.end}T12:00:00`))}` : 'Période invalide'
 
   function showNotice(message: string) {
@@ -876,7 +876,7 @@ function Workspace({ session }: { session: Session | null }) {
     <aside className={`sidebar ${drawerOpen ? 'sidebar-open' : ''}`}>
       <div className="brand"><div className="brand-mark"><img src="/assets/logo-agetip.png" alt="Logo AGETIP"/></div><div><strong>AGETIP</strong><small>Informatique & technique</small></div><button className="mobile-close icon-button" onClick={() => setDrawerOpen(false)} aria-label="Fermer le menu"><X size={18}/></button></div>
       <nav>{navGroups.map(group => <div className="nav-group" key={group.label || 'home'}>{group.label && <div className="nav-label">{group.label}</div>}
-        {group.items.map(item => <button key={item.name} className={`nav-item ${section === item.name ? 'active' : ''}`} onClick={() => { setSection(item.name); setDrawerOpen(false) }}><item.icon size={16}/><span>{item.name}</span></button>)}
+        {group.items.map(item => <button key={item.name} className={`nav-item ${item.name === 'Assistant IA' ? 'assistant-nav' : ''} ${section === item.name ? 'active' : ''}`} onClick={() => { setSection(item.name); setDrawerOpen(false) }}><item.icon size={16}/><span>{item.name}</span>{item.name === 'Assistant IA' && <small>OLLAMA</small>}</button>)}
       </div>)}</nav>
       <div className="sidebar-bottom">
         <button className={`nav-item ${section === 'Paramètres' ? 'active' : ''}`} onClick={() => setSection('Paramètres')}><Settings size={16}/><span>Paramètres</span></button>
@@ -916,7 +916,7 @@ function Workspace({ session }: { session: Session | null }) {
         <div className="page-heading"><div><h1>{sectionTitle}</h1>{section === 'Tableau de bord' ? <p>Situation au {greetingDate}.</p> : section === 'Incidents' ? <p>Enregistrez et suivez les signalements informatiques et techniques.</p> : section === 'Personnel' ? <p>Répertoire des collaborateurs et de leurs adresses e-mail AGETIP.</p> : null}</div>
           {section === 'Incidents' && <button className="button primary" onClick={() => setSelectedIncident(emptyIncident())}><Plus size={16}/>Nouvel incident</button>}
         </div>
-        {section === 'Tableau de bord' && <Dashboard incidents={incidents} records={operationalRecords} invoiceCount={monthInvoices.length} invoiceTotal={monthInvoices.reduce((total, item) => total + (Number(item.amount) || 0), 0)} setSection={setSection} openIncident={setSelectedIncident} />}
+        {section === 'Tableau de bord' && <Dashboard incidents={incidents} records={operationalRecords} assistantStatus={assistantStatus} setSection={setSection} openIncident={setSelectedIncident} />}
         {section === 'Personnel' && <PersonnelDirectory isRemote={isRemote} canManage={!isRemote || profile.jobTitle === 'Administrateur'} />}
         {section === 'Incidents' && <section className="panel module-panel">
           <div className="filter-row"><label className="search-box"><Search size={16}/><input value={incidentSearch} onChange={event => setIncidentSearch(event.target.value)} placeholder="Rechercher..." /></label>
@@ -952,7 +952,7 @@ function Workspace({ session }: { session: Session | null }) {
           <div className="assistant-note"><ShieldCheck size={15}/>Les messages et extraits documentaires sont transmis uniquement au serveur Ollama configuré. {isRemote ? 'L’historique est enregistré dans votre compte.' : 'L’historique reste dans ce navigateur.'}</div>
         </section>}
         {section === 'Documents et outils' && <DocumentsPanel showNotice={showNotice} session={session} isRemote={isRemote} canManage={isRemote && ['Administrateur', 'Technicien'].includes(profile.jobTitle)} />}
-        {section === 'Paramètres' && <section className="panel settings-panel"><h2>Paramètres de l’espace</h2><p className="muted">Préférences et informations de configuration de la plateforme.</p><div className="settings-grid"><div className="setting-item"><strong>Organisation</strong><span>AGETIP</span></div><div className="setting-item"><strong>Langue</strong><span>Français</span></div><div className="setting-item"><strong>Stockage des incidents</strong><span>{isRemote ? 'Supabase (authentifié)' : 'Navigateur local / API locale'}</span></div><div className="setting-item"><strong>Assistant IA</strong><span>Ollama local · serveur à démarrer</span></div></div>{isRemote && profile.jobTitle === 'Administrateur' && <div><p className="muted">Transfert non destructif : seules les données locales absentes de Supabase sont ajoutées. Les données locales ne sont pas supprimées.</p><button className="button primary" disabled={localMigrationRunning} onClick={() => { void migrateLocalData() }}>{localMigrationRunning ? 'Transfert en cours…' : 'Transférer les données locales'}</button></div>}{isRemote && profile.jobTitle !== 'Administrateur' && <p className="muted">Le transfert des données locales est réservé aux administrateurs.</p>}{!isRemote && <button className="button light" onClick={() => { localStorage.removeItem('agetip-incidents'); localStorage.removeItem('agetip-operational-records'); localStorage.removeItem('agetip-toner-movements'); setIncidents(initialIncidents); setOperationalRecords(initialOperationalRecords); setTonerMovements(initialTonerMovements); showNotice('Les données locales ont été restaurées depuis les exemples.') }}>Restaurer les données de démonstration</button>}</section>}
+        {section === 'Paramètres' && <div className="settings-stack"><section className="panel settings-panel"><h2>Paramètres de l’espace</h2><p className="muted">Préférences et informations de configuration de la plateforme.</p><div className="settings-grid"><div className="setting-item"><strong>Organisation</strong><span>AGETIP</span></div><div className="setting-item"><strong>Langue</strong><span>Français</span></div><div className="setting-item"><strong>Stockage des incidents</strong><span>{isRemote ? 'Supabase (authentifié)' : 'Navigateur local / API locale'}</span></div><div className="setting-item"><strong>Assistant IA</strong><span>Ollama local · serveur à démarrer</span></div></div>{isRemote && profile.jobTitle === 'Administrateur' && <div><p className="muted">Transfert non destructif : seules les données locales absentes de Supabase sont ajoutées. Les données locales ne sont pas supprimées.</p><button className="button primary" disabled={localMigrationRunning} onClick={() => { void migrateLocalData() }}>{localMigrationRunning ? 'Transfert en cours…' : 'Transférer les données locales'}</button></div>}{isRemote && profile.jobTitle !== 'Administrateur' && <p className="muted">Le transfert des données locales est réservé aux administrateurs.</p>}{!isRemote && <button className="button light" onClick={() => { localStorage.removeItem('agetip-incidents'); localStorage.removeItem('agetip-operational-records'); localStorage.removeItem('agetip-toner-movements'); setIncidents(initialIncidents); setOperationalRecords(initialOperationalRecords); setTonerMovements(initialTonerMovements); showNotice('Les données locales ont été restaurées depuis les exemples.') }}>Restaurer les données de démonstration</button>}</section>{isRemote && profile.jobTitle === 'Administrateur' && <PasswordResetRequests/>}</div>}
       </div>
     </main>
     {invoiceImportOpen && <InvoiceImportDialog existingRecords={operationalRecords['Factures SONATEL']} onClose={() => setInvoiceImportOpen(false)} onConfirm={saveImportedInvoices} />}
@@ -973,32 +973,138 @@ function Workspace({ session }: { session: Session | null }) {
   </div>
 }
 
-function Dashboard({ incidents, records, invoiceCount, invoiceTotal, setSection, openIncident }: { incidents: Incident[]; records: Record<ModuleName, EditableRecord[]>; invoiceCount: number; invoiceTotal: number; setSection: (section: Section) => void; openIncident: (incident: Incident) => void }) {
+function Dashboard({ incidents, records, assistantStatus, setSection, openIncident }: { incidents: Incident[]; records: Record<ModuleName, EditableRecord[]>; assistantStatus: string; setSection: (section: Section) => void; openIncident: (incident: Incident) => void }) {
+  const [dashboardTab, setDashboardTab] = useState<'overview' | 'incidents' | 'deadlines'>('overview')
   const open = incidents.filter(incident => !incident.closed)
   const today = localDateValue()
   const nextMonth = new Date(`${today}T12:00:00`)
   nextMonth.setDate(nextMonth.getDate() + 30)
   const maintenanceUpcoming = records.Maintenances.filter(item => item.date >= today && item.date <= localDateValue(nextMonth) && item.status !== 'Terminée')
-  const stockAlerts = records['Cartouches (stock)'].filter(item => Number(item.stock) <= Number(item.minimumStock)).length
-  const brokenEquipment = records['Parc informatique'].filter(item => item.status === 'En panne').length
-  const pendingAirConditioners = records.Climatisation.filter(item => item.status === 'À traiter').length
-  const statCards = [
-    { title: 'Incidents ouverts', value: String(open.length), tone: 'amber', icon: AlertTriangle, action: () => setSection('Incidents') },
-    { title: 'Factures SONATEL du mois', value: String(invoiceCount), sub: `${invoiceTotal.toLocaleString('fr-FR')} FCFA`, tone: 'green', icon: FileText, action: () => setSection('Factures SONATEL') },
-    { title: 'Cartouches en alerte', value: String(stockAlerts), tone: 'green', icon: Boxes, action: () => setSection('Cartouches (stock)') },
-    { title: 'Équipements en panne', value: String(brokenEquipment), sub: `sur ${records['Parc informatique'].length}`, tone: 'amber', icon: Computer, action: () => setSection('Parc informatique') },
-    { title: 'Climatiseurs à traiter', value: String(pendingAirConditioners), sub: `sur ${records.Climatisation.length}`, tone: 'amber', icon: AirVent, action: () => setSection('Climatisation') },
-    { title: 'Échéances (30 jours)', value: String(maintenanceUpcoming.length), tone: 'blue', icon: CalendarDays, action: () => setSection('Maintenances') },
+  const lowStock = records['Cartouches (stock)'].filter(item => Number(item.stock) <= Number(item.minimumStock))
+  const brokenRecords = records['Parc informatique'].filter(item => item.status === 'En panne')
+  const pendingAirConditioners = records.Climatisation.filter(item => item.status === 'À traiter')
+  const pendingInvoices = records['Factures SONATEL'].filter(item => item.status === 'À valider')
+  const critical = open.filter(item => item.classification === 'Critique').length
+  const major = open.filter(item => item.classification === 'Majeur').length
+  const minor = open.filter(item => item.classification === 'Mineur').length
+  const closed = incidents.length - open.length
+  const ringTotal = Math.max(1, incidents.length)
+  const ringCriticalEnd = (critical / ringTotal) * 100
+  const ringMajorEnd = ringCriticalEnd + (major / ringTotal) * 100
+  const ringMinorEnd = ringMajorEnd + (minor / ringTotal) * 100
+  const ringClosedEnd = ringMinorEnd + (closed / ringTotal) * 100
+  const ringStyle = { background: `conic-gradient(#087743 0 ${ringClosedEnd}%, #f3c51b ${ringMinorEnd} ${ringClosedEnd}%, #df7c20 ${ringMajorEnd} ${ringMinorEnd}%, #bf3a35 ${ringCriticalEnd} ${ringMajorEnd}%, #087743 ${ringClosedEnd}% 100%)` }
+  const metricCards = [
+    { title: 'Incidents à traiter', value: open.length, sub: 'Incidents non clôturés', tone: 'navy', action: () => setSection('Incidents') },
+    { title: 'Incidents critiques', value: critical, sub: 'Niveau critique', tone: 'teal', action: () => setSection('Incidents') },
+    { title: 'Maintenances à venir', value: maintenanceUpcoming.length, sub: 'Sous 30 jours', tone: 'teal', action: () => setSection('Maintenances') },
+    { title: 'Points de vigilance', value: lowStock.length + brokenRecords.length + pendingAirConditioners.length + pendingInvoices.length, sub: 'Alertes opérationnelles', tone: 'amber', action: () => setSection('Paramètres') },
   ]
-  return <>
-    <div className="stats-grid">{statCards.map(card => <button className={`stat-card ${card.tone}`} key={card.title} onClick={card.action}><span className="stat-title">{card.title}</span><strong>{card.value}</strong>{card.sub && <small>{card.sub}</small>}<card.icon className="stat-icon" size={16}/></button>)}</div>
-    <div className="dashboard-grid"><section className="panel incidents-panel"><div className="panel-heading"><h2>Incidents à traiter</h2><button className="text-link" onClick={() => setSection('Incidents')}>Voir tout <ChevronRight size={14}/></button></div>
-      {open.slice(0, 6).map(incident => <button className="incident-row" key={incident.id} onClick={() => openIncident(incident)}><div><strong>{incident.id}</strong><span className={`badge ${incident.classification.toLowerCase()}`}>{incident.classification}</span><span className="badge open">Ouvert</span></div><small>{incident.type} · {new Date(incident.reportedAt).toLocaleString('fr-FR')} · {incident.description}</small></button>)}
-    </section>
-    <section className="panel chart-panel"><div className="panel-heading"><h2>Incidents des 6 derniers mois</h2><button className="icon-button" aria-label="Options du graphique"><ChevronDown size={16}/></button></div><div className="bar-chart" role="img" aria-label="Graphique des incidents par mois"><div className="chart-scale"><span>10</span><span>5</span><span>0</span></div><div className="chart-plot"><div className="gridline one"/><div className="gridline two"/><div className="gridline three"/>{[['mai', 0], ['juin', 7], ['juil.', 5], ['août', 6], ['sept.', 10], ['oct.', 2]].map(([month, value]) => <div className="chart-column" key={month}><span className="bar-value">{value}</span><div className="bar" style={{ height: `${Number(value) * 10}%` }}/><small>{month}</small></div>)}</div></div></section>
-    <section className="panel upcoming-panel"><div className="panel-heading"><h2>Maintenances à venir</h2><button className="text-link" onClick={() => setSection('Maintenances')}>Voir tout <ChevronRight size={14}/></button></div>{maintenanceUpcoming.slice(0, 3).map(item => <button className="maintenance-row" key={item.reference} onClick={() => setSection('Maintenances')}><CalendarDays size={17}/><span><strong>{new Date(`${item.date}T12:00:00`).toLocaleDateString('fr-FR')} · {item.designation}</strong><small>{item.reference} · {item.status}</small></span></button>)}</section>
-    <section className="panel quick-panel"><div className="panel-heading"><h2>Accès rapides</h2></div><div className="quick-links"><button onClick={() => setSection('Incidents')}><Plus size={16}/>Signaler un incident</button><button onClick={() => setSection('Rapports')}><FileChartColumn size={16}/>Générer un rapport</button><button onClick={() => setSection('Cartouches (stock)')}><Boxes size={16}/>Consulter le stock</button></div></section></div>
-  </>
+  const controlItems = [
+    { title: 'Incidents', section: 'Incidents' as Section, done: incidents.length - open.length, total: incidents.length },
+    { title: 'Factures SONATEL', section: 'Factures SONATEL' as Section, done: records['Factures SONATEL'].filter(item => item.status !== 'À valider').length, total: records['Factures SONATEL'].length },
+    { title: 'Parc informatique', section: 'Parc informatique' as Section, done: records['Parc informatique'].filter(item => item.status !== 'En panne').length, total: records['Parc informatique'].length },
+    { title: 'Maintenances', section: 'Maintenances' as Section, done: records.Maintenances.filter(item => item.status === 'Terminée').length, total: records.Maintenances.length },
+    { title: 'Climatisation', section: 'Climatisation' as Section, done: records.Climatisation.filter(item => item.status === 'Opérationnel').length, total: records.Climatisation.length },
+  ]
+  const alerts = [
+    ...(open.length ? [{ title: `${open.length} incident(s) ouvert(s)`, detail: open.slice(0, 2).map(item => item.id).join(' · '), icon: AlertTriangle, action: () => setSection('Incidents') }] : []),
+    ...(lowStock.length ? [{ title: `${lowStock.length} référence(s) de stock à surveiller`, detail: lowStock.slice(0, 2).map(item => item.designation).join(' · '), icon: Boxes, action: () => setSection('Cartouches (stock)') }] : []),
+    ...(brokenRecords.length ? [{ title: `${brokenRecords.length} équipement(s) en panne`, detail: brokenRecords.slice(0, 2).map(item => item.designation).join(' · '), icon: Computer, action: () => setSection('Parc informatique') }] : []),
+    ...(pendingAirConditioners.length ? [{ title: `${pendingAirConditioners.length} climatisation(s) à traiter`, detail: pendingAirConditioners.slice(0, 2).map(item => item.designation).join(' · '), icon: AirVent, action: () => setSection('Climatisation') }] : []),
+    ...(pendingInvoices.length ? [{ title: `${pendingInvoices.length} facture(s) à valider`, detail: pendingInvoices.slice(0, 2).map(item => item.reference).join(' · '), icon: FileText, action: () => setSection('Factures SONATEL') }] : []),
+  ]
+  return <div className="agetip-dashboard">
+    <div className="dashboard-filters" aria-label="Contexte du tableau de bord">
+      <div><span>Vue</span><strong>Suivi général</strong><ChevronRight size={13}/></div>
+      <div><span>Organisation</span><strong>AGETIP</strong><ChevronRight size={13}/></div>
+      <div><span>Mise à jour</span><strong>{new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</strong><CalendarDays size={13}/></div>
+    </div>
+    <div className="dashboard-overview">
+      <div className="dashboard-metrics">
+        {metricCards.map(card => <button className={`dashboard-metric ${card.tone}`} key={card.title} onClick={card.action}>
+          <span>{card.title}</span><strong>{card.value}</strong><small>{card.sub}</small><ChevronRight size={14}/>
+        </button>)}
+      </div>
+      <section className="panel dashboard-ring-panel">
+        <div className="dashboard-panel-title"><h2>Criticité des incidents</h2></div>
+        <div className="dashboard-ring-layout">
+          <div className="ring-legend ring-legend-left">
+            <span><i className="red"/><strong>{critical}</strong><small>Critiques</small></span>
+            <span><i className="orange"/><strong>{major}</strong><small>Majeurs</small></span>
+          </div>
+          <div className="dashboard-donut" style={ringStyle} role="img" aria-label={`${incidents.length} incidents au total`}>
+            <div><strong>{incidents.length}</strong><span>INCIDENTS</span></div>
+          </div>
+          <div className="ring-legend ring-legend-right">
+            <span><i className="yellow"/><strong>{minor}</strong><small>Mineurs</small></span>
+            <span><i className="green"/><strong>{closed}</strong><small>Clôturés</small></span>
+          </div>
+        </div>
+      </section>
+      <section className="panel dashboard-news-panel">
+        <div className="dashboard-panel-title"><h2>Actualités</h2></div>
+        <div className="dashboard-news-list">
+          {alerts.length ? alerts.slice(0, 3).map((alert, index) => <button key={`${alert.title}-${index}`} onClick={alert.action}>
+            <strong>{alert.title}</strong><small>{alert.detail || 'Voir les informations disponibles dans le module concerné.'}</small>
+          </button>) : <button onClick={() => setSection('Incidents')}><strong>Aucun point de vigilance</strong><small>Les indicateurs opérationnels sont à jour.</small></button>}
+        </div>
+      </section>
+    </div>
+    <div className="dashboard-detail-grid">
+      <section className="panel dashboard-control-panel">
+        <div className="dashboard-tabs" role="tablist" aria-label="Suivi du tableau de bord">
+          <button type="button" role="tab" aria-selected={dashboardTab === 'overview'} className={dashboardTab === 'overview' ? 'active' : ''} onClick={() => setDashboardTab('overview')}>Suivi opérationnel</button>
+          <button type="button" role="tab" aria-selected={dashboardTab === 'incidents'} className={dashboardTab === 'incidents' ? 'active' : ''} onClick={() => setDashboardTab('incidents')}>Incidents en cours <span className="dashboard-tab-count">{open.length}</span></button>
+          <button type="button" role="tab" aria-selected={dashboardTab === 'deadlines'} className={dashboardTab === 'deadlines' ? 'active' : ''} onClick={() => setDashboardTab('deadlines')}>Échéances <span className="dashboard-tab-count">{maintenanceUpcoming.length}</span></button>
+        </div>
+        {dashboardTab === 'overview' && <div className="dashboard-control-layout" role="tabpanel">
+          <div className="dashboard-progress-summary">
+            <strong>{incidents.length ? Math.round((closed / incidents.length) * 100) : 0}%</strong>
+            <span>Incidents clôturés</span>
+            <small>{closed} sur {incidents.length}</small>
+          </div>
+          <div className="dashboard-progress-list">
+            {controlItems.map(item => {
+              const percent = item.total ? Math.round((item.done / item.total) * 100) : 0
+              return <button key={item.title} onClick={() => setSection(item.section)}>
+                <span>{item.title}</span><i><b style={{ width: `${percent}%` }}/></i><strong>{percent}%</strong>
+              </button>
+            })}
+          </div>
+        </div>}
+        {dashboardTab === 'incidents' && <div className="dashboard-tab-content" role="tabpanel">
+          {open.length ? open.slice(0, 5).map(incident => <button className="dashboard-tab-row" key={incident.id} onClick={() => openIncident(incident)}>
+            <span className={`dashboard-tab-dot ${incident.classification.toLocaleLowerCase('fr-FR')}`}/>
+            <span className="dashboard-tab-row-copy"><strong>{incident.description}</strong><small>{incident.id} · {incident.type} · {new Date(incident.reportedAt).toLocaleDateString('fr-FR')}</small></span>
+            <span className={`badge ${incident.classification.toLocaleLowerCase('fr-FR')}`}>{incident.classification}</span>
+            <ChevronRight size={14}/>
+          </button>) : <div className="dashboard-tab-empty"><ShieldCheck size={19}/><span>Aucun incident en cours</span></div>}
+          {open.length > 5 && <button className="dashboard-tab-more" onClick={() => setSection('Incidents')}>Voir les {open.length} incidents <ChevronRight size={13}/></button>}
+        </div>}
+        {dashboardTab === 'deadlines' && <div className="dashboard-tab-content" role="tabpanel">
+          {maintenanceUpcoming.length ? maintenanceUpcoming.slice(0, 5).map(item => <button className="dashboard-tab-row" key={item.reference} onClick={() => setSection('Maintenances')}>
+            <span className="dashboard-deadline-date"><strong>{new Date(`${item.date}T12:00:00`).getDate()}</strong><small>{new Date(`${item.date}T12:00:00`).toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}</small></span>
+            <span className="dashboard-tab-row-copy"><strong>{item.designation}</strong><small>{item.reference} · {item.status}</small></span>
+            <ChevronRight size={14}/>
+          </button>) : <div className="dashboard-tab-empty"><CalendarDays size={19}/><span>Aucune échéance prévue dans les 30 prochains jours</span></div>}
+        </div>}
+      </section>
+      <section className="panel dashboard-alert-panel">
+        <div className="dashboard-panel-title"><h2>Outils AGETIP</h2><button onClick={() => setSection('Documents et outils')}><Plus size={13}/></button></div>
+        <button className="dashboard-assistant-card" onClick={() => setSection('Assistant IA')}>
+          <span className="dashboard-assistant-icon"><Sparkles size={17}/></span>
+          <span><strong>Assistant IA Ollama</strong><small><i/> {assistantStatus}</small></span>
+          <ChevronRight size={14}/>
+        </button>
+        <div className="dashboard-document-list">
+          {['Incidents et maintenance', 'Factures SONATEL', 'Parc informatique', 'Procédures internes'].map((name, index) => <button key={name} onClick={() => setSection(index === 0 ? 'Incidents' : index === 1 ? 'Factures SONATEL' : index === 2 ? 'Parc informatique' : 'Documents et outils')}>
+            <span><strong>{name}</strong><small>AGETIP · Consultation</small></span><ChevronRight size={14}/>
+          </button>)}
+        </div>
+      </section>
+    </div>
+  </div>
 }
 
 function OperationalRecordEditor({ editor, onChange, onSave, onClose }: {
@@ -1247,26 +1353,45 @@ function DocumentsPanel({ showNotice, session, isRemote, canManage }: {
     }
   }
 
-  return <div className="documents-layout"><section className="panel document-panel"><div className="panel-heading"><div><h2>Documents de référence</h2><p className="muted">{isRemote ? 'Fichiers privés partagés avec les utilisateurs authentifiés et indexés localement pour l’assistant.' : 'Connectez Supabase pour stocker les documents et les rendre disponibles à l’assistant.'}</p></div>{canManage && <button className="button primary" disabled={busy} onClick={() => document.getElementById('document-upload')?.click()}><CloudUpload size={16}/>{busy ? 'Chargement…' : 'Ajouter des documents'}</button>}<input id="document-upload" type="file" className="visually-hidden" multiple accept=".pdf,.docx,.doc,.txt" onChange={event => { void addFiles(event) }}/></div>
-    <div className="upload-drop"><CloudUpload size={26}/><strong>Déposez ici vos documents de référence</strong><span>PDF, Word ou texte. Taille maximale : 20 Mo par fichier. Les documents numérisés sans texte ne pourront pas être interrogés.</span>{canManage && <button className="button light" disabled={busy} onClick={() => document.getElementById('document-upload')?.click()}><Upload size={15}/>Parcourir les fichiers</button>}</div>
+  return <div className="documents-layout"><section className="panel document-panel"><div className="panel-heading"><div><h2>Documents de référence</h2><p className="muted">{isRemote ? 'Fichiers privés partagés avec les utilisateurs authentifiés et indexés localement pour l’assistant.' : 'Connectez Supabase pour stocker les documents et les rendre disponibles à l’assistant.'}</p></div>{canManage && <button className="button primary" disabled={busy} onClick={() => document.getElementById('document-upload')?.click()}><CloudUpload size={16}/>{busy ? 'Chargement…' : 'Ajouter des documents'}</button>}<input id="document-upload" type="file" className="visually-hidden" multiple accept=".pdf,.docx,.doc,.txt,.md,.markdown" onChange={event => { void addFiles(event) }}/></div>
+    <div className="upload-drop"><CloudUpload size={26}/><strong>Déposez ici vos documents de référence</strong><span>Markdown, PDF, Word ou texte. Taille maximale : 20 Mo par fichier. Les documents numérisés sans texte ne pourront pas être interrogés.</span>{canManage && <button className="button light" disabled={busy} onClick={() => document.getElementById('document-upload')?.click()}><Upload size={15}/>Parcourir les fichiers</button>}</div>
     <div className="document-list"><div className="document-list-heading"><strong>{files.length ? 'Documents ajoutés' : 'Aucun document ajouté'}</strong><span>{files.length} fichier(s)</span></div>{files.map(file => <div className="file-row" key={file.path}><FileText size={18}/><strong>{file.name}</strong><span>{file.type.split('/').pop()?.toUpperCase() ?? 'FICHIER'}</span><small>{file.textPath ? 'Indexé' : 'Non indexé'} · {(file.size / 1024).toFixed(0)} Ko</small><button className="icon-button" onClick={() => { void openDocument(file) }} aria-label="Ouvrir le document"><BookOpenText size={15}/></button>{canManage && <button className="icon-button" onClick={() => { void removeDocument(file) }} aria-label="Supprimer"><X size={15}/></button>}</div>)}</div>
-  </section><aside className="panel integration-panel"><div className="assistant-logo"><Sparkles size={20}/></div><h2>Base documentaire et assistant local</h2><p>{isRemote ? 'Les documents sont stockés dans un bucket Supabase privé. Leur texte est recherché par mots-clés dans le navigateur, puis transmis au serveur Ollama configuré localement.' : 'Configurez Supabase pour stocker les documents. Le texte extrait sera transmis au serveur Ollama local.'}</p><div className="integration-line"><span>Modèle</span><strong>Ollama local</strong></div><div className="integration-line"><span>Fichiers</span><strong>{isRemote ? 'Supabase privé' : 'Non configurés'}</strong></div><div className="integration-line"><span>Formats</span><strong>PDF, Word, texte</strong></div><p className="muted">Le serveur backend et le modèle Ollama doivent être démarrés sur une machine accessible aux utilisateurs.</p></aside></div>
+  </section><aside className="panel integration-panel"><div className="assistant-logo"><Sparkles size={20}/></div><h2>Base documentaire et assistant local</h2><p>{isRemote ? 'Les documents sont stockés dans un bucket Supabase privé. Leur texte est recherché par mots-clés dans le navigateur, puis transmis au serveur Ollama configuré localement.' : 'Configurez Supabase pour stocker les documents. Le texte extrait sera transmis au serveur Ollama local.'}</p><div className="integration-line"><span>Modèle</span><strong>Ollama local</strong></div><div className="integration-line"><span>Fichiers</span><strong>{isRemote ? 'Supabase privé' : 'Non configurés'}</strong></div><div className="integration-line"><span>Formats</span><strong>MD, PDF, Word, texte</strong></div><p className="muted">Le serveur backend et le modèle Ollama doivent être démarrés sur une machine accessible aux utilisateurs.</p></aside></div>
 }
 
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(Boolean(supabase))
+  const [passwordRecovery, setPasswordRecovery] = useState(false)
+  const [recoveryError, setRecoveryError] = useState('')
 
   useEffect(() => {
     if (!supabase) return
     let active = true
-    void supabase.auth.getSession().then(({ data, error }) => {
+    void (async () => {
+      const url = new URL(window.location.href)
+      const recoveryCode = url.searchParams.get('code')
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''))
+      const recoveryHashError = hashParams.get('error_description')
+      if (recoveryHashError) setRecoveryError(recoveryHashError)
+      if (recoveryCode) {
+        const { error } = await supabase.auth.exchangeCodeForSession(recoveryCode)
+        if (error) {
+          console.error('Impossible de valider le lien de récupération.', error)
+          setRecoveryError('Le lien de récupération est invalide ou a expiré. Demandez un nouveau lien.')
+        }
+      }
       if (!active) return
+      const { data, error } = await supabase.auth.getSession()
       if (error) console.error('Impossible de restaurer la session Supabase.', error)
       setSession(data.session)
       setAuthLoading(false)
-    })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    })()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(Boolean(nextSession))
+        if (!nextSession) setRecoveryError('Le lien de récupération ne contient pas de session valide.')
+      }
       setSession(nextSession)
       setAuthLoading(false)
     })
@@ -1278,17 +1403,27 @@ function App() {
 
   if (!supabase) return <Workspace session={null}/>
   if (authLoading) return <main className="auth-page"><section className="auth-card"><strong>AGETIP</strong><p>Vérification de la session sécurisée…</p></section></main>
-  if (!session) return <AuthPage/>
+  if (passwordRecovery) return <AuthPage mode="update-password" recoveryError={recoveryError} onPasswordUpdated={() => setPasswordRecovery(false)}/>
+  if (!session) return <AuthPage recoveryError={recoveryError}/>
   return <Workspace session={session}/>
 }
 
-function AuthPage() {
-  const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in')
+function AuthPage({ mode: initialMode = 'sign-in', recoveryError = '', onPasswordUpdated }: {
+  mode?: 'sign-in' | 'update-password'
+  recoveryError?: string
+  onPasswordUpdated?: () => void
+}) {
+  const [mode, setMode] = useState<'sign-in' | 'sign-up' | 'forgot-password' | 'update-password'>(initialMode)
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordConfirmation, setPasswordConfirmation] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showPasswordConfirmation, setShowPasswordConfirmation] = useState(false)
+  const [rememberMe, setRememberMe] = useState(() => localStorage.getItem('agetip_remember_session') === 'true')
+  const [confirmationEmail, setConfirmationEmail] = useState('')
   const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(recoveryError)
   const [submitting, setSubmitting] = useState(false)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -1296,6 +1431,10 @@ function AuthPage() {
     if (!supabase) return
     setError('')
     setMessage('')
+    if (mode === 'update-password' && password !== passwordConfirmation) {
+      setError('Les deux mots de passe ne correspondent pas.')
+      return
+    }
     setSubmitting(true)
     try {
       if (mode === 'sign-up') {
@@ -1306,11 +1445,45 @@ function AuthPage() {
         })
         if (signUpError) throw signUpError
         if (!data.session) {
-          setMessage('Compte créé. Confirmez votre adresse e-mail, puis connectez-vous.')
+          setConfirmationEmail(email.trim().toLocaleLowerCase('fr-FR'))
+          setMessage('La demande de création a été traitée. Vérifiez votre boîte de réception et vos courriers indésirables pour le lien de confirmation.')
         } else {
           setMessage('Compte créé. Votre rôle initial est « Lecture seule » jusqu’à validation par un administrateur.')
         }
+      } else if (mode === 'forgot-password') {
+        const normalizedEmail = email.trim().toLocaleLowerCase('fr-FR')
+        if (normalizedEmail === 'fatoumata@agetip.sn') {
+          const { error: resetError } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+            redirectTo: window.location.origin,
+          })
+          if (resetError) throw resetError
+          setMessage('Si cette adresse est associée à un compte, un lien de récupération sécurisé lui sera envoyé.')
+        } else {
+          if (!normalizedEmail.endsWith('@agetip.sn')) {
+            setError('Utilisez votre adresse e-mail professionnelle AGETIP.')
+            return
+          }
+          const { error: requestError } = await supabase
+            .from('password_reset_requests')
+            .insert({ email: normalizedEmail })
+          if (requestError?.code === '23505') {
+            setMessage('Une demande est déjà en attente ou la limite temporaire est atteinte. Contactez l’administratrice si vous avez besoin d’aide.')
+          } else if (requestError) {
+            throw requestError
+          } else {
+            setMessage('Votre demande a été transmise à l’administratrice. Le lien sera envoyé après son approbation.')
+          }
+        }
+      } else if (mode === 'update-password') {
+        const { data: recoverySession } = await supabase.auth.getSession()
+        if (!recoverySession.session) throw new Error('La session de récupération a expiré. Demandez un nouveau lien.')
+        const { error: updateError } = await supabase.auth.updateUser({ password })
+        if (updateError) throw updateError
+        const { error: signOutError } = await supabase.auth.signOut()
+        if (signOutError) throw signOutError
+        onPasswordUpdated?.()
       } else {
+        localStorage.setItem('agetip_remember_session', rememberMe ? 'true' : 'false')
         const { error: signInError } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
         if (signInError) throw signInError
       }
@@ -1322,24 +1495,68 @@ function AuthPage() {
     }
   }
 
+  async function resendConfirmation() {
+    if (!supabase || !confirmationEmail || submitting) return
+    setError('')
+    setMessage('')
+    setSubmitting(true)
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: 'signup',
+        email: confirmationEmail,
+        options: { emailRedirectTo: window.location.origin },
+      })
+      if (resendError) throw resendError
+      setMessage('Demande de renvoi traitée. Si cette adresse attend une confirmation, vérifiez sa boîte de réception et ses courriers indésirables.')
+    } catch (resendError) {
+      console.error('Échec du renvoi de l’e-mail de confirmation Supabase.', resendError)
+      setError(resendError instanceof Error ? resendError.message : 'Impossible de renvoyer le lien de confirmation.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const title = mode === 'sign-in' ? 'Connexion sécurisée'
+    : mode === 'sign-up' ? 'Créer un compte'
+    : mode === 'forgot-password' ? 'Mot de passe oublié'
+    : 'Choisir un nouveau mot de passe'
+
   return <main className="auth-page">
-    <section className="auth-card">
-      <div className="auth-brand"><img src="/assets/logo-agetip.png" alt="Logo AGETIP"/><div><strong>AGETIP</strong><span>Informatique & technique</span></div></div>
-      <h1>{mode === 'sign-in' ? 'Connexion sécurisée' : 'Créer un compte'}</h1>
-      <p>Connectez-vous pour accéder aux données opérationnelles partagées.</p>
-      <form className="auth-form" onSubmit={submit}>
-        {mode === 'sign-up' && <label className="field-label">Nom et prénom<input autoComplete="name" required maxLength={80} value={displayName} onChange={event => setDisplayName(event.target.value)}/></label>}
-        <label className="field-label">Adresse e-mail<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)}/></label>
-        <label className="field-label">Mot de passe<input type="password" autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'} required minLength={8} value={password} onChange={event => setPassword(event.target.value)}/></label>
-        {error && <p className="auth-error" role="alert">{error}</p>}
-        {message && <p className="auth-message" role="status">{message}</p>}
-        <button className="button primary full-button" type="submit" disabled={submitting}>{submitting ? 'Patientez…' : mode === 'sign-in' ? 'Se connecter' : 'Créer mon compte'}</button>
-      </form>
-      <button className="text-link auth-toggle" onClick={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); setMessage('') }}>
-        {mode === 'sign-in' ? 'Créer un nouveau compte' : 'J’ai déjà un compte'}
-      </button>
-      <p className="auth-role-note">Les nouveaux comptes reçoivent le rôle « Lecture seule ». Un administrateur doit autoriser les modifications.</p>
-    </section>
+    <div className="auth-layout">
+      <aside className="auth-showcase">
+        <div className="auth-showcase-brand"><div className="auth-showcase-logo"><img src="/assets/logo-agetip.png" alt=""/></div><span>AGETIP<span>INFORMATIQUE & TECHNIQUE</span></span></div>
+        <div className="auth-showcase-copy"><span className="auth-eyebrow"><i/>ESPACE DE GESTION</span><h2>Les opérations AGETIP,<br/><em>en toute simplicité.</em></h2><p>Un espace centralisé pour suivre les incidents, les équipements, les stocks et les maintenances.</p><div className="auth-showcase-points"><span><ShieldCheck size={16}/>Accès sécurisé</span><span><Boxes size={16}/>Suivi opérationnel</span></div></div>
+        <div className="auth-showcase-footer"><span>AGENCE D’EXÉCUTION DES TRAVAUX D’INTÉRÊT PUBLIC</span><span>© AGETIP · INFORMATIQUE & TECHNIQUE</span></div>
+      </aside>
+      <section className="auth-card">
+        <div className="auth-brand"><img src="/assets/logo-agetip.png" alt="Logo AGETIP"/><div><strong>Bienvenue</strong><span>Connectez-vous à votre espace</span></div></div>
+        <div className="auth-card-heading"><span className="auth-card-kicker">{mode === 'sign-in' ? 'VOTRE ESPACE AGETIP' : 'ACCÈS AU COMPTE'}</span><h1>{title}</h1><p>{mode === 'forgot-password'
+          ? 'Saisissez votre adresse e-mail professionnelle pour continuer.'
+          : mode === 'update-password'
+            ? 'Définissez un nouveau mot de passe pour votre compte AGETIP.'
+            : mode === 'sign-up'
+              ? 'Créez un accès à la plateforme de gestion.'
+              : 'Renseignez vos identifiants pour accéder au tableau de bord.'}</p></div>
+        <form className="auth-form" onSubmit={submit}>
+          {mode === 'sign-up' && <label className="field-label">Nom et prénom<input autoComplete="name" required maxLength={80} value={displayName} onChange={event => setDisplayName(event.target.value)}/></label>}
+          {mode !== 'update-password' && <label className="field-label">Adresse e-mail<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="nom@agetip.sn"/></label>}
+          {mode !== 'forgot-password' && <label className="field-label">{mode === 'update-password' ? 'Nouveau mot de passe' : 'Mot de passe'}<span className="password-input"><input type={showPassword ? 'text' : 'password'} autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'} required minLength={8} value={password} onChange={event => setPassword(event.target.value)} placeholder="8 caractères minimum"/><button type="button" className="password-toggle" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'} aria-pressed={showPassword}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span></label>}
+          {mode === 'sign-in' && <div className="auth-forgot-row"><label className="remember-me"><input type="checkbox" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)}/><span>Se souvenir de moi</span></label><button type="button" onClick={() => { setMode('forgot-password'); setError(''); setMessage('') }}>Mot de passe oublié ?</button></div>}
+          {mode === 'update-password' && <label className="field-label">Confirmer le nouveau mot de passe<span className="password-input"><input type={showPasswordConfirmation ? 'text' : 'password'} autoComplete="new-password" required minLength={8} value={passwordConfirmation} onChange={event => setPasswordConfirmation(event.target.value)} placeholder="Confirmer le mot de passe"/><button type="button" className="password-toggle" onClick={() => setShowPasswordConfirmation(value => !value)} aria-label={showPasswordConfirmation ? 'Masquer la confirmation du mot de passe' : 'Afficher la confirmation du mot de passe'} aria-pressed={showPasswordConfirmation}>{showPasswordConfirmation ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span></label>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          {message && <p className="auth-message" role="status">{message}</p>}
+          {confirmationEmail && mode === 'sign-up' && <button className="auth-resend-link" type="button" onClick={() => { void resendConfirmation() }} disabled={submitting}>{submitting ? 'Envoi en cours…' : 'Renvoyer l’e-mail de confirmation'}</button>}
+          <button className="button primary full-button" type="submit" disabled={submitting}>{submitting ? 'Patientez…'
+            : mode === 'sign-in' ? 'Se connecter'
+            : mode === 'sign-up' ? 'Créer mon compte'
+            : mode === 'forgot-password' ? 'Continuer'
+            : 'Enregistrer le nouveau mot de passe'}</button>
+        </form>
+        {mode !== 'update-password' && <div className="auth-bottom-link">{mode === 'sign-up' ? 'Vous avez déjà un compte ?' : mode === 'forgot-password' ? 'Vous avez retrouvé votre mot de passe ?' : 'Vous n’avez pas encore de compte ?'}<button onClick={() => { setMode(mode === 'sign-up' || mode === 'forgot-password' ? 'sign-in' : 'sign-up'); setError(''); setMessage('') }}>{mode === 'sign-up' || mode === 'forgot-password' ? 'Se connecter' : 'Créer un compte'}</button></div>}
+        {mode === 'forgot-password' && <div className="auth-recovery-note"><ShieldCheck size={15}/><span>Les demandes AGETIP sont soumises à l’approbation de l’administratrice. La récupération de l’administratrice passe par son e-mail de confiance.</span></div>}
+        {(mode === 'sign-in' || mode === 'sign-up') && <div className="auth-security-note"><ShieldCheck size={15}/><span>Connexion protégée · Les nouveaux comptes sont validés par un administrateur.</span></div>}
+      </section>
+    </div>
   </main>
 }
 

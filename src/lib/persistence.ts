@@ -53,13 +53,20 @@ export async function askLocalAssistant(
   })
 
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { message?: string } | null
-    throw new Error(body?.message ?? `Le service Ollama a répondu avec le statut ${response.status}.`)
+    const body = await response.json().catch(() => null) as {
+      message?: string
+      payload?: { message?: string }
+    } | null
+    throw new Error(body?.payload?.message ?? body?.message ?? `Le service Ollama a répondu avec le statut ${response.status}.`)
   }
 
-  const result = await response.json() as { answer: string }
-  if (typeof result.answer !== 'string' || !result.answer.trim()) {
+  const result = await response.json() as {
+    answer?: unknown
+    payload?: { answer?: unknown }
+  }
+  const answer = result.payload?.answer ?? result.answer
+  if (typeof answer !== 'string' || !answer.trim()) {
     throw new Error('Le service Ollama n’a pas renvoyé de réponse exploitable.')
   }
-  return result.answer
+  return answer
 }

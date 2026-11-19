@@ -7,7 +7,7 @@ export async function extractReferenceText(file: File): Promise<string> {
   const extension = file.name.split('.').pop()?.toLocaleLowerCase('fr-FR')
   let text: string
 
-  if (extension === 'txt') {
+  if (extension === 'txt' || extension === 'md' || extension === 'markdown') {
     text = await file.text()
   } else if (extension === 'doc' || extension === 'docx') {
     text = await extractOfficeText(file)
@@ -25,10 +25,12 @@ export async function extractReferenceText(file: File): Promise<string> {
     }))
     text = pages.join('\n')
   } else {
-    throw new Error('Format non pris en charge pour l’indexation. Utilisez PDF, Word ou texte.')
+    throw new Error('Format non pris en charge pour l’indexation. Utilisez PDF, Word, texte ou Markdown.')
   }
 
-  const normalized = text.replace(/\s+/g, ' ').trim()
+  const normalized = extension === 'md' || extension === 'markdown'
+    ? text.replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+    : text.replace(/\s+/g, ' ').trim()
   if (!normalized) throw new Error(`Aucun texte exploitable n’a été trouvé dans ${file.name}.`)
   return normalized.slice(0, indexedTextLimit)
 }
