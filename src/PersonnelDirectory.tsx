@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { BriefcaseBusiness, Mail, Pencil, Plus, Search, Trash2, UsersRound, X } from 'lucide-react'
+import {
+  AlertTriangle, BriefcaseBusiness, Mail, Monitor, Pencil, Plus, Search, Trash2, UsersRound, X,
+} from 'lucide-react'
 import {
   deletePersonnelRecord,
   loadPersonnel,
   savePersonnelRecord,
+  subscribePersonnel,
+  type EditableRecord,
   type PersonnelRecord,
-} from './lib/supabaseData'
+} from './lib/firebaseData'
+import type { Incident } from './types'
 
 type Props = {
   isRemote: boolean
   canManage: boolean
+  initialQuery?: string
+  incidents: Incident[]
+  devices: EditableRecord[]
+  onMembersChange?: (members: PersonnelRecord[]) => void
+  onViewIncidents: (personName: string) => void
+  onViewDevices: (personName: string) => void
+  onReportIncidentFor: (personName: string) => void
 }
 
 type PersonnelDraft = Omit<PersonnelRecord, 'id'>
@@ -17,55 +29,123 @@ type PersonnelDraft = Omit<PersonnelRecord, 'id'>
 const emptyDraft: PersonnelDraft = { name: '', email: '', position: '', department: '' }
 const storageKey = 'agetip-personnel'
 
-function readLocalPersonnel(): PersonnelRecord[] {
-  const saved = localStorage.getItem(storageKey)
-  if (!saved) return []
-  const parsed: unknown = JSON.parse(saved)
-  if (!Array.isArray(parsed) || !parsed.every(member =>
-    member && typeof member === 'object' &&
-    typeof member.id === 'string' &&
-    typeof member.name === 'string' &&
-    typeof member.email === 'string' &&
-    typeof member.position === 'string' &&
-    typeof member.department === 'string',
-  )) {
-    throw new Error('Le répertoire local du personnel est invalide.')
+export function readLocalPersonnel(): PersonnelRecord[] {
+  try {
+    const saved = localStorage.getItem(storageKey)
+    if (!saved) return []
+    const parsed: unknown = JSON.parse(saved)
+    if (!Array.isArray(parsed) || !parsed.every(member =>
+      member && typeof member === 'object' &&
+      typeof member.id === 'string' &&
+      typeof member.name === 'string' &&
+      typeof member.email === 'string' &&
+      typeof member.position === 'string' &&
+      typeof member.department === 'string',
+    )) {
+      return []
+    }
+    return parsed as PersonnelRecord[]
+  } catch {
+    return []
   }
-  return parsed as PersonnelRecord[]
 }
 
-export default function PersonnelDirectory({ isRemote, canManage }: Props) {
+function matchesPerson(text: string | undefined, member: PersonnelRecord) {
+  if (!text) return false
+  const haystack = text.toLocaleLowerCase('fr-FR')
+  const fullName = member.name.trim().toLocaleLowerCase('fr-FR')
+  if (fullName && haystack.includes(fullName)) return true
+  const email = member.email.trim().toLocaleLowerCase('fr-FR')
+  if (email && haystack.includes(email)) return true
+  const parts = fullName.split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) {
+    const lastName = parts[parts.length - 1]
+    const firstInitial = parts[0][0]
+    if (lastName.length >= 3 && (haystack.includes(`${firstInitial}. ${lastName}`) || haystack.includes(`m. ${lastName}`) || haystack.includes(`mme ${lastName}`))) {
+      return true
+    }
+  }
+  return false
+}
+
+export default function PersonnelDirectory({
+  isRemote,
+  canManage,
+  initialQuery = '',
+  incidents,
+  devices,
+  onMembersChange,
+  onViewIncidents,
+  onViewDevices,
+  onReportIncidentFor,
+}: Props) {
   const [members, setMembers] = useState<PersonnelRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [draft, setDraft] = useState<PersonnelDraft | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (initialQuery) setQuery(initialQuery)
+  }, [initialQuery])
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setLoadFailed(false)
     setError('')
-    const fetchMembers = async () => {
+
+    if (isRemote) {
+      let unsubscribe: (() => void) | undefined
       try {
-        const loaded = isRemote ? await loadPersonnel() : readLocalPersonnel()
-        if (active) setMembers(loaded)
+        unsubscribe = subscribePersonnel(
+          loaded => {
+            if (!active) return
+            setMembers(loaded)
+            onMembersChange?.(loaded)
+            setLoading(false)
+          },
+          loadError => {
+            console.error('Impossible de charger le répertoire du personnel.', loadError)
+            void loadPersonnel()
+              .then(loaded => {
+                if (!active) return
+                setMembers(loaded)
+                onMembersChange?.(loaded)
+              })
+              .catch(() => {
+                if (!active) return
+                setLoadFailed(true)
+                setError('Impossible de charger le répertoire du personnel. Rechargez la page pour réessayer.')
+              })
+              .finally(() => {
+                if (active) setLoading(false)
+              })
+          },
+        )
       } catch (loadError) {
-        console.error('Impossible de charger le répertoire du personnel.', loadError)
+        console.error('Impossible d’initialiser la synchronisation du personnel.', loadError)
         if (active) {
           setLoadFailed(true)
-          setError('Impossible de charger le répertoire du personnel. Rechargez la page pour réessayer.')
+          setError('Impossible de charger le répertoire du personnel.')
+          setLoading(false)
         }
-      } finally {
-        if (active) setLoading(false)
+      }
+      return () => {
+        active = false
+        unsubscribe?.()
       }
     }
-    void fetchMembers()
+
+    const loaded = readLocalPersonnel()
+    setMembers(loaded)
+    onMembersChange?.(loaded)
+    setLoading(false)
     return () => { active = false }
-  }, [isRemote])
+  }, [isRemote, onMembersChange])
 
   useEffect(() => {
     if (!draft) return
@@ -125,12 +205,7 @@ export default function PersonnelDirectory({ isRemote, canManage }: Props) {
           : [...members, member]
         localStorage.setItem(storageKey, JSON.stringify(next))
         setMembers(next)
-      }
-      if (isRemote) {
-        setMembers(current => editingId
-          ? current.map(existing => existing.id === editingId ? member : existing)
-          : [...current, member],
-        )
+        onMembersChange?.(next)
       }
       closeEditor()
     } catch (saveError) {
@@ -151,8 +226,8 @@ export default function PersonnelDirectory({ isRemote, canManage }: Props) {
         const next = members.filter(existing => existing.id !== member.id)
         localStorage.setItem(storageKey, JSON.stringify(next))
         setMembers(next)
+        onMembersChange?.(next)
       }
-      if (isRemote) setMembers(current => current.filter(existing => existing.id !== member.id))
     } catch (deleteError) {
       console.error('Impossible de supprimer la fiche du personnel.', deleteError)
       setError('Échec de la suppression. Vérifiez vos droits et réessayez.')
@@ -168,20 +243,42 @@ export default function PersonnelDirectory({ isRemote, canManage }: Props) {
     {error && <p className="personnel-error" role="alert">{error}</p>}
     {loading ? <div className="empty-state">Chargement du répertoire…</div> : loadFailed ? null : filteredMembers.length ? <>
       <div className="personnel-grid">
-        {filteredMembers.map(member => <article className="personnel-card" key={member.id}>
-          <div className="personnel-card-heading">
-            <div className="personnel-avatar" aria-hidden="true">{member.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toLocaleUpperCase('fr-FR')).join('')}</div>
-            <div className="personnel-identity"><h2>{member.name}</h2><p>{member.position || 'Fonction non renseignée'}</p></div>
-            {canManage && <div className="personnel-actions">
-              <button className="icon-button" aria-label={`Modifier ${member.name}`} title="Modifier" onClick={() => { setError(''); setDraft({ name: member.name, email: member.email, position: member.position, department: member.department }); setEditingId(member.id) }}><Pencil size={15}/></button>
-              <button className="icon-button personnel-delete" aria-label={`Supprimer ${member.name}`} title="Supprimer" onClick={() => { void removeMember(member) }}><Trash2 size={15}/></button>
-            </div>}
-          </div>
-          <div className="personnel-detail"><BriefcaseBusiness size={14}/><span>{member.department || 'Service non renseigné'}</span></div>
-          <a className="personnel-email" href={`mailto:${member.email}`}><Mail size={14}/>{member.email}</a>
-        </article>)}
+        {filteredMembers.map(member => {
+          const assignedDevices = devices.filter(device => matchesPerson(device.holder, member))
+          const relatedIncidents = incidents.filter(incident =>
+            matchesPerson(incident.reporter, member) || matchesPerson(incident.assignee, member),
+          )
+          const openRelatedIncidents = relatedIncidents.filter(incident => !incident.closed)
+
+          return <article className="personnel-card" key={member.id}>
+            <div className="personnel-card-heading">
+              <div className="personnel-avatar" aria-hidden="true">{member.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toLocaleUpperCase('fr-FR')).join('')}</div>
+              <div className="personnel-identity"><h2>{member.name}</h2><p>{member.position || 'Fonction non renseignée'}</p></div>
+              {canManage && <div className="personnel-actions">
+                <button className="icon-button" aria-label={`Modifier ${member.name}`} title="Modifier" onClick={() => { setError(''); setDraft({ name: member.name, email: member.email, position: member.position, department: member.department }); setEditingId(member.id) }}><Pencil size={15}/></button>
+                <button className="icon-button personnel-delete" aria-label={`Supprimer ${member.name}`} title="Supprimer" onClick={() => { void removeMember(member) }}><Trash2 size={15}/></button>
+              </div>}
+            </div>
+            <div className="personnel-detail"><BriefcaseBusiness size={14}/><span>{member.department || 'Service non renseigné'}</span></div>
+            <a className="personnel-email" href={`mailto:${member.email}`}><Mail size={14}/>{member.email}</a>
+            <div className="personnel-connections">
+              <button type="button" className="connection-chip" onClick={() => onViewDevices(member.name)} title="Voir les équipements affectés">
+                <Monitor size={12} />
+                <span>{assignedDevices.length} équipement{assignedDevices.length > 1 ? 's' : ''}</span>
+              </button>
+              <button type="button" className={`connection-chip ${openRelatedIncidents.length ? 'is-alert' : ''}`} onClick={() => onViewIncidents(member.name)} title="Voir les incidents liés">
+                <AlertTriangle size={12} />
+                <span>{relatedIncidents.length} incident{relatedIncidents.length > 1 ? 's' : ''}</span>
+              </button>
+              <button type="button" className="connection-chip is-action" onClick={() => onReportIncidentFor(member.name)} title={`Signaler un incident pour ${member.name}`}>
+                <Plus size={12} />
+                <span>Incident</span>
+              </button>
+            </div>
+          </article>
+        })}
       </div>
-      <div className="table-footer">{filteredMembers.length} personne(s){isRemote ? ' synchronisée(s) avec Supabase' : ' dans ce navigateur'}</div>
+      <div className="table-footer">{filteredMembers.length} personne(s){isRemote ? ' synchronisée(s) en direct avec Firebase' : ' dans ce navigateur'}</div>
     </> : <div className="personnel-empty">
       <UsersRound size={28}/>
       <strong>{query ? 'Aucun résultat' : 'Le répertoire est vide'}</strong>

@@ -10,9 +10,8 @@ const app = express()
 const port = Number(process.env.PORT ?? 4000)
 const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434').replace(/\/$/, '')
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:3b'
-const supabaseUrl = process.env.VITE_SUPABASE_URL?.replace(/\/$/, '')
-const supabasePublishableKey =
-  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? process.env.VITE_SUPABASE_ANON_KEY
+const firebaseApiKey = process.env.VITE_FIREBASE_API_KEY?.trim()
+const tavilyApiKey = process.env.TAVILY_API_KEY?.trim()
 
 app.use(cors())
 app.use(express.json({ limit: '2mb' }))
@@ -23,8 +22,142 @@ const assistantRequestSchema = z.object({
     role: z.enum(['assistant', 'user']),
     content: z.string().trim().min(1).max(12_000),
   })).min(1).max(20),
-  context: z.string().max(20_000).default(''),
+  context: z.string().max(40_000).default(''),
+  webSearch: z.boolean().default(false),
 })
+
+type WebSearchResult = {
+  title: string
+  url: string
+  snippet: string
+}
+
+function stripHtml(value: string) {
+  return value
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+async function searchWebForAssistant(rawQuery: string): Promise<WebSearchResult[]> {
+  const query = rawQuery.replace(/\s+/g, ' ').trim().slice(0, 220)
+  if (!query) return []
+
+  // Optional full-web search via Tavily API when configured
+  if (tavilyApiKey) {
+    try {
+      const response = await fetch('https://api.tavily.com/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(8_000),
+        body: JSON.stringify({
+          api_key: tavilyApiKey,
+          query,
+          search_depth: 'basic',
+          max_results: 5,
+          include_answer: false,
+        }),
+      })
+      if (response.ok) {
+        const data = await response.json() as {
+          results?: Array<{ title?: string; url?: string; content?: string }>
+        }
+        const results = (data.results ?? [])
+          .filter(item => item.title && item.url && item.content)
+          .slice(0, 5)
+          .map(item => ({
+            title: String(item.title).trim(),
+            url: String(item.url).trim(),
+            snippet: String(item.content).replace(/\s+/g, ' ').trim().slice(0, 550),
+          }))
+        if (results.length) return results
+      }
+    } catch (error) {
+      console.warn('Échec de la recherche Tavily, bascule sur les API publiques.', error)
+    }
+  }
+
+  // Zero-key official public JSON APIs (DuckDuckGo Instant Answer + Wikipedia FR + SuperUser IT)
+  const results: WebSearchResult[] = []
+  const headers = { 'User-Agent': 'AGETIP-Assistant/1.0' }
+
+  const [ddgRes, wikiRes, seRes] = await Promise.allSettled([
+    fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`, {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    }).then(r => r.ok ? r.json() as Promise<{
+      Heading?: string
+      AbstractText?: string
+      AbstractURL?: string
+      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>
+    }> : null),
+    fetch(`https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&utf8=1&format=json&srlimit=3`, {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    }).then(r => r.ok ? r.json() as Promise<{
+      query?: { search?: Array<{ title?: string; snippet?: string; pageid?: number }> }
+    }> : null),
+    fetch(`https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&pagesize=3&q=${encodeURIComponent(query)}&site=superuser&accepted=True`, {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    }).then(r => r.ok ? r.json() as Promise<{
+      items?: Array<{ title?: string; link?: string; tags?: string[]; is_answered?: boolean }>
+    }> : null),
+  ])
+
+  if (ddgRes.status === 'fulfilled' && ddgRes.value) {
+    const ddg = ddgRes.value
+    if (ddg.AbstractText && ddg.AbstractURL) {
+      results.push({
+        title: ddg.Heading || 'DuckDuckGo',
+        url: ddg.AbstractURL,
+        snippet: stripHtml(ddg.AbstractText).slice(0, 450),
+      })
+    }
+    for (const topic of (ddg.RelatedTopics ?? []).slice(0, 2)) {
+      if (topic.Text && topic.FirstURL) {
+        results.push({
+          title: stripHtml(topic.Text).slice(0, 80),
+          url: topic.FirstURL,
+          snippet: stripHtml(topic.Text).slice(0, 350),
+        })
+      }
+    }
+  }
+
+  if (wikiRes.status === 'fulfilled' && wikiRes.value?.query?.search) {
+    for (const item of wikiRes.value.query.search.slice(0, 3)) {
+      if (item.title && item.snippet) {
+        results.push({
+          title: `${item.title} — Wikipédia`,
+          url: `https://fr.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+          snippet: stripHtml(item.snippet).slice(0, 400),
+        })
+      }
+    }
+  }
+
+  if (seRes.status === 'fulfilled' && seRes.value?.items) {
+    for (const item of seRes.value.items.slice(0, 2)) {
+      if (item.title && item.link) {
+        const tags = item.tags?.length ? ` (${item.tags.join(', ')})` : ''
+        results.push({
+          title: `${stripHtml(item.title)} — SuperUser`,
+          url: item.link,
+          snippet: `Discussion technique résolue sur SuperUser${tags}.`,
+        })
+      }
+    }
+  }
+
+  const unique = [...new Map(results.map(item => [item.url, item])).values()]
+  return unique.slice(0, 5)
+}
 
 type Incident = {
   id: string
@@ -166,28 +299,35 @@ app.get('/api/assistant/health', async (_req, res) => {
 })
 
 app.post('/api/assistant/chat', async (req, res) => {
-  if (Boolean(supabaseUrl) !== Boolean(supabasePublishableKey)) {
-    res.status(503).json(jsonResponse({ message: 'Configuration Supabase incomplète sur le backend.' }, 503))
-    return
-  }
-  if (supabaseUrl && supabasePublishableKey) {
+  if (firebaseApiKey) {
     const authorization = req.get('authorization')
-    if (!authorization?.startsWith('Bearer ')) {
+    const idToken = authorization?.startsWith('Bearer ') ? authorization.slice(7).trim() : ''
+    if (!idToken) {
       res.status(401).json(jsonResponse({ message: 'Connectez-vous pour utiliser l’assistant.' }, 401))
       return
     }
 
     try {
-      const authResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
-        headers: { apikey: supabasePublishableKey, Authorization: authorization },
-        signal: AbortSignal.timeout(5_000),
-      })
+      const authResponse = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+          signal: AbortSignal.timeout(5_000),
+        },
+      )
       if (!authResponse.ok) {
-        res.status(401).json(jsonResponse({ message: 'La session Supabase a expiré. Reconnectez-vous.' }, 401))
+        res.status(401).json(jsonResponse({ message: 'La session Firebase a expiré. Reconnectez-vous.' }, 401))
+        return
+      }
+      const authPayload = await authResponse.json() as { users?: Array<{ localId?: string }> }
+      if (!authPayload.users?.length) {
+        res.status(401).json(jsonResponse({ message: 'La session Firebase a expiré. Reconnectez-vous.' }, 401))
         return
       }
     } catch (error) {
-      console.error('Impossible de vérifier la session Supabase pour l’assistant.', error)
+      console.error('Impossible de vérifier la session Firebase pour l’assistant.', error)
       res.status(503).json(jsonResponse({ message: 'Le service d’authentification est temporairement inaccessible.' }, 503))
       return
     }
@@ -199,16 +339,27 @@ app.post('/api/assistant/chat', async (req, res) => {
     return
   }
 
+  const lastUserMessage = [...parsed.data.messages].reverse().find(message => message.role === 'user')?.content ?? ''
+  const webResults = parsed.data.webSearch && lastUserMessage
+    ? await searchWebForAssistant(lastUserMessage)
+    : []
+  const webContext = webResults.length
+    ? `=== RÉSULTATS DE RECHERCHE WEB EN DIRECT ===\n` +
+      webResults.map((item, idx) => `[Web ${idx + 1}] ${item.title} (${item.url})\n${item.snippet}`).join('\n\n')
+    : ''
+
   const systemPrompt = [
-    'Tu es l’assistant interne AGETIP, spécialisé en assistance informatique et en procédures de travail.',
+    'Tu es l’assistant interne AGETIP, spécialisé en assistance informatique, analyse des incidents et procédures de travail.',
     'Réponds dans la langue utilisée par la personne; utilise un français professionnel et naturel si elle écrit en français.',
     'Commence par la réponse utile, sans formule d’accueil ni répétition de la question. Sois concis, précis et chaleureux.',
+    'Tu as accès en direct aux données de la plateforme AGETIP (fiches d’incidents de l’année et historique avec causes, types, traitements/solutions et temps de résolution, parc informatique, climatisation, factures SONATEL, stock de cartouches, maintenances, personnel) ainsi qu’aux documents de référence indexés.',
+    'Quand on te demande comment régler un problème ou d’analyser des incidents, appuie-toi en priorité sur les fiches d’incidents résolues similaires : cite leur numéro (ex. INC-2026-xxxx), la cause identifiée, les traitements qui ont fonctionné et le temps de résolution moyen/observé.',
     'Pour un dépannage, donne des étapes numérotées faciles à suivre et explique brièvement les vérifications. Pose une question ciblée si une information indispensable manque.',
     'Signale clairement tout risque avant une action qui peut supprimer des données, interrompre un service ou modifier une configuration importante. Ne demande jamais de communiquer un mot de passe ou une clé secrète.',
-    'Utilise le contexte documentaire comme référence pour les procédures AGETIP. Ne transforme pas une hypothèse ou un conseil général en règle officielle.',
-    'Si les documents ne répondent pas à la question, dis-le simplement, sépare tout conseil général de la procédure officielle et n’invente ni consigne, ni accès, ni action déjà effectuée.',
-    'Privilégie des paragraphes courts et des listes quand elles aident. Évite les longues introductions, les répétitions et les tableaux inutiles.',
-    parsed.data.context ? `Contexte documentaire:\n${parsed.data.context}` : '',
+    'Distingue toujours les faits issus des données/documents internes AGETIP des informations issues de la recherche Web. N’invente ni incident, ni chiffre, ni procédure officielle absente du contexte.',
+    'Privilégie des paragraphes courts et des listes quand elles aident. Évite les longues introductions et les répétitions.',
+    parsed.data.context ? `Données plateforme AGETIP et contexte documentaire:\n${parsed.data.context}` : '',
+    webContext,
   ].filter(Boolean).join('\n\n')
 
   try {
@@ -240,7 +391,10 @@ app.post('/api/assistant/chat', async (req, res) => {
       return
     }
 
-    res.json(jsonResponse({ answer }))
+    res.json(jsonResponse({
+      answer,
+      webSources: webResults.map(({ title, url }) => ({ title, url })),
+    }))
   } catch (error) {
     console.error('Échec de la requête vers Ollama.', error)
     res.status(503).json(jsonResponse({ message: 'Ollama est inaccessible ou a dépassé le délai autorisé.' }, 503))

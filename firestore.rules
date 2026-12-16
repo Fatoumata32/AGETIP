@@ -1,0 +1,92 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return isSignedIn() && exists(/databases/$(database)/documents/user_profiles/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/user_profiles/$(request.auth.uid)).data.role
+        : 'reader';
+    }
+
+    function hasRole(roles) {
+      return isSignedIn() && userRole() in roles;
+    }
+
+    function isValidRecordType(recordType) {
+      return recordType in ['incident', 'operational', 'toner_movement', 'document', 'personnel'];
+    }
+
+    function canWriteAppRecord(data) {
+      return isValidRecordType(data.record_type) && (
+        hasRole(['admin'])
+        || (
+          data.record_type == 'document'
+          && hasRole(['admin', 'technician'])
+        )
+        || (
+          hasRole(['technician'])
+          && (
+            data.record_type in ['incident', 'toner_movement']
+            || (data.record_type == 'operational' && data.payload.module != 'Factures SONATEL')
+          )
+        )
+        || (
+          hasRole(['finance'])
+          && data.record_type == 'operational'
+          && data.payload.module == 'Factures SONATEL'
+        )
+      );
+    }
+
+    match /user_profiles/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || hasRole(['admin']));
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && (
+          (request.auth.token.email == 'fatoumata@agetip.sn' && request.resource.data.role == 'admin')
+          || request.resource.data.role == 'reader'
+        );
+      allow update: if hasRole(['admin'])
+        || (
+          isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+        );
+      allow delete: if hasRole(['admin']);
+    }
+
+    match /app_records/{docId} {
+      allow read: if isSignedIn();
+      allow create: if canWriteAppRecord(request.resource.data)
+        && (request.resource.data.record_type != 'document' || request.resource.data.created_by == request.auth.uid);
+      allow update: if canWriteAppRecord(resource.data) && canWriteAppRecord(request.resource.data);
+      allow delete: if canWriteAppRecord(resource.data);
+    }
+
+    match /user_records/{uid}/data/{recordType} {
+      allow read, write: if isSignedIn()
+        && request.auth.uid == uid
+        && recordType in ['notification_preferences', 'report_history', 'assistant_chat'];
+    }
+
+    match /password_reset_requests/{requestId} {
+      allow create: if request.resource.data.email is string
+        && request.resource.data.email.matches('^[^@\\s]+@agetip\\.sn$')
+        && request.resource.data.status == 'pending'
+        && request.resource.data.reviewed_at == null
+        && request.resource.data.reviewed_by == null
+        && request.resource.data.requested_at is string;
+      allow read: if hasRole(['admin']);
+      allow update: if hasRole(['admin'])
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewed_at is string
+        && request.resource.data.reviewed_by == request.auth.uid;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from 'react'
+import { useMemo, useState, type ChangeEvent, type DragEvent } from 'react'
 import { AlertTriangle, Check, CloudUpload, FileText, Plus, Trash2, X } from 'lucide-react'
 import {
   invoiceCategories,
@@ -41,6 +41,7 @@ export default function InvoiceImportDialog({ existingRecords, onClose, onConfir
   const [warnings, setWarnings] = useState<string[]>([])
   const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
 
   const duplicateInfo = useMemo(() => {
     const seen = new Set<string>()
@@ -64,9 +65,7 @@ export default function InvoiceImportDialog({ existingRecords, onClose, onConfir
       (!duplicateInfo[index].existing || candidate.replaceExisting)
   })
 
-  async function readFiles(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.currentTarget.files ?? [])
-    event.currentTarget.value = ''
+  async function processFiles(files: File[]) {
     if (!files.length) return
 
     setLoading(true)
@@ -96,6 +95,19 @@ export default function InvoiceImportDialog({ existingRecords, onClose, onConfir
     setLoading(false)
   }
 
+  function readFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? [])
+    event.currentTarget.value = ''
+    void processFiles(files)
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragActive(false)
+    const files = Array.from(event.dataTransfer.files ?? [])
+    void processFiles(files)
+  }
+
   function updateCandidate(id: string, patch: Partial<InvoiceImportCandidate>) {
     setCandidates(current => current.map(candidate => candidate.id === id ? { ...candidate, ...patch } : candidate))
   }
@@ -108,13 +120,24 @@ export default function InvoiceImportDialog({ existingRecords, onClose, onConfir
         <button className="icon-button" onClick={onClose} aria-label="Fermer l’import"><X size={18}/></button>
       </header>
       <div className="invoice-import-body">
-        <div className="invoice-import-source">
-          <div><strong>Sélectionnez vos fichiers</strong><p>Les onglets mensuels sont analysés séparément. Rien n’est enregistré avant votre confirmation.</p></div>
-          <label className={`button primary ${loading ? 'disabled-button' : ''}`}>
-            <CloudUpload size={15}/>{loading ? 'Lecture en cours…' : 'Choisir des fichiers'}
-            <input type="file" multiple accept=".xls,.xlsx,.csv,.doc,.docx" disabled={loading} onChange={readFiles}/>
-          </label>
-          <button className="button light" disabled={loading} onClick={() => setCandidates(current => [...current, createManualCandidate()])}><Plus size={15}/>Ajouter une ligne</button>
+        <div
+          className={`import-dropzone ${dragActive ? 'is-dragging' : ''}`}
+          onDragOver={event => { event.preventDefault(); setDragActive(true) }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={onDrop}
+        >
+          <CloudUpload size={22}/>
+          <div>
+            <strong>Glissez-déposez vos factures Excel ou Word</strong>
+            <p>Formats acceptés : `.xlsx`, `.xls`, `.csv`, `.docx`, `.doc` (y compris tableaux Excel incorporés dans Word). Rien n’est enregistré avant votre confirmation.</p>
+          </div>
+          <div className="import-dropzone-actions">
+            <label className={`button primary ${loading ? 'disabled-button' : ''}`}>
+              <CloudUpload size={15}/>{loading ? 'Lecture en cours…' : 'Choisir des fichiers'}
+              <input type="file" multiple accept=".xls,.xlsx,.csv,.doc,.docx" disabled={loading} onChange={readFiles}/>
+            </label>
+            <button className="button light" disabled={loading} onClick={() => setCandidates(current => [...current, createManualCandidate()])}><Plus size={15}/>Ligne manuelle</button>
+          </div>
         </div>
 
         <div className="invoice-category-hint"><strong>Catégories</strong>{invoiceCategories.map(category => <span key={category}>{category}</span>)}</div>

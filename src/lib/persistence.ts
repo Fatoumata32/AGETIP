@@ -38,18 +38,24 @@ export async function apiRequest<T>(path: string, method = 'GET', body?: unknown
   }
 }
 
+export type WebSourceLink = {
+  title: string
+  url: string
+}
+
 export async function askLocalAssistant(
   messages: Array<{ role: 'assistant' | 'user'; content: string }>,
   context = '',
   accessToken?: string,
-) {
+  webSearch = false,
+): Promise<{ answer: string; webSources: WebSourceLink[] }> {
   const response = await fetch(`${apiBaseUrl}/assistant/chat`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
-    body: JSON.stringify({ messages, context }),
+    body: JSON.stringify({ messages, context, webSearch }),
   })
 
   if (!response.ok) {
@@ -62,11 +68,18 @@ export async function askLocalAssistant(
 
   const result = await response.json() as {
     answer?: unknown
-    payload?: { answer?: unknown }
+    webSources?: unknown
+    payload?: { answer?: unknown; webSources?: unknown }
   }
   const answer = result.payload?.answer ?? result.answer
   if (typeof answer !== 'string' || !answer.trim()) {
     throw new Error('Le service Ollama n’a pas renvoyé de réponse exploitable.')
   }
-  return answer
+  const rawSources = result.payload?.webSources ?? result.webSources
+  const webSources: WebSourceLink[] = Array.isArray(rawSources)
+    ? rawSources.filter((item): item is WebSourceLink =>
+        Boolean(item && typeof item === 'object' && typeof (item as WebSourceLink).title === 'string' && typeof (item as WebSourceLink).url === 'string'),
+      )
+    : []
+  return { answer, webSources }
 }

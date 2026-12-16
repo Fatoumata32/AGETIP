@@ -82,34 +82,100 @@ export async function exportIncidentWord(incident: Incident) {
   const xml = new DOMParser().parseFromString(await content.async('text'), 'application/xml')
   if (xml.querySelector('parsererror')) throw new Error('Le document Word officiel est illisible.')
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-  const values = [
-    ['Nom et Prénom de la personne qui a signalé l’incident', incident.reporter],
-    ['Dateet heure de signalisation de l’incident', incident.reportedAt.replace('T', ' ')],
-    ['Numéro d’identification assigné à l’incident', incident.id],
-    ['Niveau de classification de l’incident', incident.classification],
-    ['Type', incident.type],
-    ['Descriptif de l’incident', incident.description],
-    ['Cause', incident.cause],
-    ['Responsable de l’enregistrement', incident.recordedBy],
-    ['Responsable de la prise en charge', incident.assignee],
-    ['Dateet heure de la prise en charge de l’incident', incident.takenAt.replace('T', ' ')],
-    ['Traitements appliqués pour la résolution de l’incident', incident.treatments],
-    ['Clôture de la prise en charge de l’incident', incident.closed ? 'Oui' : 'Non'],
-    ['Date et heure de la clôture', incident.closedAt.replace('T', ' ')],
-    ['Observations', incident.observations],
-  ] as const
   const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr').replace(/[^a-z0-9]/g, '')
-  const paragraphs = Array.from(xml.getElementsByTagNameNS(ns, 'p'))
-  for (const [label, value] of values) {
-    const paragraph = paragraphs.find(item => normalize(item.textContent ?? '').includes(normalize(label)))
-    if (!paragraph) throw new Error(`Le champ « ${label} » est absent du modèle Word officiel.`)
+
+  const body = xml.getElementsByTagNameNS(ns, 'body')[0]
+  if (!body) throw new Error('Le corps du modèle Word officiel est introuvable.')
+  const topParagraphs = Array.from(body.childNodes).filter(
+    (node): node is Element => node.nodeType === 1 && (node as Element).localName === 'p',
+  )
+
+  const createStyledRun = (textValue: string) => {
     const run = xml.createElementNS(ns, 'w:r')
+    const rPr = xml.createElementNS(ns, 'w:rPr')
+    const fonts = xml.createElementNS(ns, 'w:rFonts')
+    fonts.setAttributeNS(ns, 'w:ascii', 'Times New Roman')
+    fonts.setAttributeNS(ns, 'w:hAnsi', 'Times New Roman')
+    fonts.setAttributeNS(ns, 'w:cs', 'Times New Roman')
+    rPr.appendChild(fonts)
+    run.appendChild(rPr)
     const text = xml.createElementNS(ns, 'w:t')
     text.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve')
-    text.textContent = ` ${value || '—'}`
+    text.textContent = textValue
     run.appendChild(text)
-    paragraph.appendChild(run)
+    return run
   }
+
+  const fillTextBox = (boxParagraph: Element, value: string) => {
+    const containers = Array.from(boxParagraph.getElementsByTagNameNS(ns, 'txbxContent'))
+    if (!containers.length) return false
+    const lines = (value || '—').replace(/\r\n/g, '\n').split('\n')
+    for (const container of containers) {
+      while (container.firstChild) container.removeChild(container.firstChild)
+      for (const line of lines) {
+        const p = xml.createElementNS(ns, 'w:p')
+        const pPr = xml.createElementNS(ns, 'w:pPr')
+        const spacing = xml.createElementNS(ns, 'w:spacing')
+        spacing.setAttributeNS(ns, 'w:after', '40')
+        spacing.setAttributeNS(ns, 'w:line', '240')
+        spacing.setAttributeNS(ns, 'w:lineRule', 'auto')
+        pPr.appendChild(spacing)
+        p.appendChild(pPr)
+        p.appendChild(createStyledRun(line))
+        container.appendChild(p)
+      }
+    }
+    return true
+  }
+
+  const formatDateTime = (raw: string) => {
+    if (!raw) return '—'
+    const parsed = new Date(raw)
+    if (Number.isNaN(parsed.getTime())) return raw.replace('T', ' ')
+    return parsed.toLocaleString('fr-FR', {
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    })
+  }
+
+  const fields: ReadonlyArray<{ label: string; value: string; inRectangle?: boolean }> = [
+    { label: 'Nom et Prénom de la personne qui a signalé l’incident', value: incident.reporter },
+    { label: 'Date et heure de signalisation de l’incident', value: formatDateTime(incident.reportedAt) },
+    { label: 'Numéro d’identification assigné à l’incident', value: incident.id },
+    { label: 'Niveau de classification de l’incident', value: incident.classification },
+    { label: 'Type', value: incident.equipment ? `${incident.type} (${incident.equipment})` : incident.type },
+    { label: 'Descriptif de l’incident', value: incident.description, inRectangle: true },
+    { label: 'Cause', value: incident.cause, inRectangle: true },
+    { label: 'Responsable de l’enregistrement', value: incident.recordedBy },
+    { label: 'Responsable de la prise en charge', value: incident.assignee },
+    { label: 'Date et heure de la prise en charge de l’incident', value: formatDateTime(incident.takenAt) },
+    { label: 'Traitements appliqués pour la résolution de l’incident', value: incident.treatments, inRectangle: true },
+    { label: 'Clôture de la prise en charge de l’incident', value: incident.closed ? 'Oui' : 'Non' },
+    { label: 'Date et heure de la clôture', value: incident.closed ? formatDateTime(incident.closedAt) : '—' },
+    { label: 'Observations', value: incident.observations, inRectangle: true },
+  ]
+
+  for (const field of fields) {
+    const targetNorm = normalize(field.label)
+    const index = topParagraphs.findIndex(item => normalize(item.textContent ?? '').includes(targetNorm))
+    if (index === -1) throw new Error(`Le champ « ${field.label} » est absent du modèle Word officiel.`)
+    const paragraph = topParagraphs[index]
+
+    if (field.inRectangle) {
+      let filled = false
+      for (let lookahead = index + 1; lookahead < Math.min(index + 4, topParagraphs.length); lookahead++) {
+        if (fillTextBox(topParagraphs[lookahead], field.value)) {
+          filled = true
+          break
+        }
+      }
+      if (!filled) {
+        paragraph.appendChild(createStyledRun(` ${field.value || '—'}`))
+      }
+    } else {
+      paragraph.appendChild(createStyledRun(` ${field.value || '—'}`))
+    }
+  }
+
   archive.file('word/document.xml', new XMLSerializer().serializeToString(xml))
   const blob = await archive.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
   downloadBlob(blob, `${safeFilename(incident.id)}-fiche-incident.docx`)
