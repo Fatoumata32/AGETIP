@@ -67,6 +67,8 @@ Les utilisateurs authentifiés peuvent lire les documents. Le chargement et la s
 
 Les semaines sont calculées du lundi au dimanche (ISO), les trimestres suivent l’année civile et les semestres sont janvier–juin et juillet–décembre.
 
-## Firebase et assistant IA local
+## Firebase, serveur MCP et assistant IA
 
-Un guide de raccordement pas à pas et le détail des collections et règles de sécurité se trouvent dans [docs/FIREBASE-ET-IA-LOCALE.md](./docs/FIREBASE-ET-IA-LOCALE.md), ainsi que dans `firestore.rules`, `storage.rules` et `firebase.json`.
+- Guide pédagogique pour comprendre simplement le serveur MCP et la nouvelle IA : [docs/GUIDE-COMPREHENSION-MCP.md](./docs/GUIDE-COMPREHENSION-MCP.md).
+- Documentation technique du serveur MCP (15 outils, 5 ressources, 4 prompts, RAG hybride, RBAC, transports `stdio` et HTTP `/mcp`, fournisseurs Ollama / OpenAI / Gemini) : [docs/MCP-SERVER.md](./docs/MCP-SERVER.md).
+- Guide de raccordement Firebase et détail des collections / règles de sécurité : [docs/FIREBASE-ET-IA-LOCALE.md](./docs/FIREBASE-ET-IA-LOCALE.md), ainsi que `firestore.rules`, `storage.rules` et `firebase.json`.

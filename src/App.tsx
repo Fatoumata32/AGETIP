@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 import {
   Activity, AirVent, AlertTriangle, ArrowDownToLine, ArrowUpRight, Bell, BookOpenText, Boxes, CalendarDays,
-  Check, CheckCheck, ChevronDown, ChevronRight, CloudUpload, Computer, Eye, EyeOff, FileChartColumn, FileText,
-  Filter, Home, KeyRound, LogOut, Menu, Monitor, Pencil, Plus, Printer, Search, Settings, ShieldCheck, UserRound, UsersRound,
+  Check, CheckCheck, ChevronDown, ChevronRight, CloudUpload, Computer, Cpu, ExternalLink, Eye, EyeOff, FileChartColumn, FileText,
+  Filter, Globe, Home, KeyRound, LogOut, Menu, Monitor, Pencil, Plus, Printer, Search, Settings, ShieldCheck, UserRound, UsersRound,
   Snowflake, Sparkles, Upload, Wrench, X, Zap,
 } from 'lucide-react'
 import { initialIncidents, incidentTypes, modules, type Incident, type ModuleName, type ReportFormat } from './types'
-import { apiRequest, askLocalAssistant, getApiBaseUrl } from './lib/persistence'
+import {
+  apiRequest,
+  askLocalAssistant,
+  getApiBaseUrl,
+  type AssistantActionProposal,
+  type AssistantResponseMeta,
+  type AssistantToolTrace,
+  type WebSourceLink,
+} from './lib/persistence'
 import { auth, isFirebaseConfigured } from './lib/firebase'
 import {
   ADMIN_EMAIL,
@@ -69,6 +77,15 @@ type Frequency = 'Journalier' | 'Hebdomadaire' | 'Mensuel' | 'Trimestriel' | 'Se
 type EditableRecord = { reference: string; designation: string } & Record<string, string>
 type RecordEditorState = { module: ModuleName; collection: 'module' | 'movements'; record: EditableRecord; originalReference?: string }
 type UserProfile = { name: string; email: string; jobTitle: string }
+type ChatMessage = {
+  role: 'assistant' | 'user'
+  text: string
+  sources?: string[]
+  webSources?: WebSourceLink[]
+  toolTraces?: AssistantToolTrace[]
+  proposals?: AssistantActionProposal[]
+  meta?: AssistantResponseMeta
+}
 type AppNotification = { id: string; module: Section; title: string; detail: string; tone: 'warning' | 'danger' | 'info' }
 const defaultProfile: UserProfile = { name: 'Administrateur AGETIP', email: 'admin@agetip.sn', jobTitle: 'Administrateur' }
 
@@ -339,23 +356,33 @@ function Workspace({ user }: { user: User | null }) {
   const [localMigrationRunning, setLocalMigrationRunning] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [stockTab, setStockTab] = useState<'Stock' | 'Mouvements de cartouches'>('Stock')
-  const [chat, setChat] = useState<{ role: 'assistant' | 'user'; text: string; sources?: string[] }[]>([
-    { role: 'assistant', text: 'Bonjour ! Je suis l’assistant AGETIP. Posez une question sur les documents de référence chargés ou demandez une aide générale.' },
+  const [chat, setChat] = useState<ChatMessage[]>([
+    { role: 'assistant', text: 'Bonjour ! Je suis l’assistant AGETIP propulsé par le serveur MCP. Posez une question sur les incidents, le parc, les stocks, les maintenances, les factures ou vos documents — ou demandez-moi de préparer une fiche d’incident.' },
   ])
   const [chatInput, setChatInput] = useState('')
   const [assistantLoading, setAssistantLoading] = useState(false)
-  const [assistantStatus, setAssistantStatus] = useState('Vérification du serveur…')
+  const [assistantStatus, setAssistantStatus] = useState('Vérification du serveur MCP…')
+  const [assistantToolsCount, setAssistantToolsCount] = useState<number | null>(null)
+  const [assistantWebSearch, setAssistantWebSearch] = useState(false)
+  const [proposalStates, setProposalStates] = useState<Record<string, 'applied' | 'dismissed'>>({})
 
   useEffect(() => {
     let active = true
     void fetch(`${getApiBaseUrl()}/assistant/health`)
       .then(async response => {
-        const result = await response.json() as { payload?: { message?: string } }
-        if (active) setAssistantStatus(result.payload?.message ?? (response.ok ? 'Ollama prêt.' : 'Ollama indisponible.'))
+        const result = await response.json() as {
+          payload?: { message?: string; mcp?: { toolsCount?: number } }
+        }
+        if (active) {
+          setAssistantStatus(result.payload?.message ?? (response.ok ? 'Serveur MCP & IA prêts.' : 'Ollama indisponible (MCP actif).'))
+          if (typeof result.payload?.mcp?.toolsCount === 'number') {
+            setAssistantToolsCount(result.payload.mcp.toolsCount)
+          }
+        }
       })
       .catch(error => {
         console.warn('Le service local de l’assistant est inaccessible.', error)
-        if (active) setAssistantStatus('Backend assistant inaccessible.')
+        if (active) setAssistantStatus('Backend MCP inaccessible.')
       })
     return () => { active = false }
   }, [])
@@ -417,7 +444,7 @@ function Workspace({ user }: { user: User | null }) {
   useEffect(() => {
     if (!isRemote || !user) return
     let active = true
-    void loadUserRecord<{ messages?: Array<{ role: 'assistant' | 'user'; text: string; sources?: string[] }> }>(
+    void loadUserRecord<{ messages?: ChatMessage[] }>(
       'assistant_chat',
       user.uid,
     ).then(record => {
@@ -1156,11 +1183,91 @@ function Workspace({ user }: { user: User | null }) {
     }
   }
 
+  async function applyAssistantProposal(proposal: AssistantActionProposal) {
+    try {
+      if (proposal.kind === 'create_incident') {
+        const exists = incidents.some(item => item.id === proposal.incident.id)
+        const updated = exists
+          ? incidents.map(item => item.id === proposal.incident.id ? proposal.incident : item)
+          : [proposal.incident, ...incidents]
+        if (isRemote) await saveIncidentsToFirebase(updated)
+        localStorage.setItem('agetip-incidents', JSON.stringify(updated))
+        setIncidents(updated)
+        setProposalStates(prev => ({ ...prev, [proposal.id]: 'applied' }))
+        showNotice(`Fiche d’incident ${proposal.incident.id} enregistrée.`)
+        return
+      }
+
+      if (proposal.kind === 'create_maintenance') {
+        const rows = [proposal.record, ...operationalRecords.Maintenances.filter(r => r.reference !== proposal.record.reference)]
+        const next = { ...operationalRecords, Maintenances: rows }
+        if (isRemote) await saveOperationalModuleToFirebase('Maintenances', rows)
+        localStorage.setItem('agetip-operational-records', JSON.stringify(next))
+        setOperationalRecords(next)
+        setProposalStates(prev => ({ ...prev, [proposal.id]: 'applied' }))
+        showNotice(`Maintenance ${proposal.record.reference} planifiée.`)
+        return
+      }
+
+      if (proposal.kind === 'create_toner_movement') {
+        const nextMovements = [proposal.record, ...tonerMovements.filter(r => r.reference !== proposal.record.reference)]
+        if (isRemote) await saveTonerMovementsToFirebase(nextMovements)
+        localStorage.setItem('agetip-toner-movements', JSON.stringify(nextMovements))
+        setTonerMovements(nextMovements)
+
+        let stockSyncedMessage = ''
+        const movementKind = proposal.record.movement
+        if (movementKind === 'Entrée' || movementKind === 'Sortie') {
+          const qty = Number(proposal.record.quantity) || 0
+          const hay = `${proposal.record.designation} ${proposal.record.reference}`.toLocaleLowerCase('fr-FR')
+          const stockRows = [...operationalRecords['Cartouches (stock)']]
+          const matchIndex = stockRows.findIndex(item =>
+            hay.includes(item.reference.toLocaleLowerCase('fr-FR')) ||
+            hay.includes(item.designation.toLocaleLowerCase('fr-FR')),
+          )
+          if (matchIndex >= 0 && qty > 0) {
+            const matched = stockRows[matchIndex]
+            const currentStock = Number(matched.stock) || 0
+            const updatedStock = movementKind === 'Entrée' ? currentStock + qty : Math.max(0, currentStock - qty)
+            const minStock = Number(matched.minimumStock) || 0
+            const updatedStatus = updatedStock === 0 ? 'Rupture' : updatedStock <= minStock ? 'À commander' : 'OK'
+            stockRows[matchIndex] = { ...matched, stock: String(updatedStock), status: updatedStatus }
+            const nextOperational = { ...operationalRecords, 'Cartouches (stock)': stockRows }
+            if (isRemote) await saveOperationalModuleToFirebase('Cartouches (stock)', stockRows)
+            localStorage.setItem('agetip-operational-records', JSON.stringify(nextOperational))
+            setOperationalRecords(nextOperational)
+            stockSyncedMessage = ` Stock ${matched.reference} mis à jour à ${updatedStock}.`
+          }
+        }
+
+        setProposalStates(prev => ({ ...prev, [proposal.id]: 'applied' }))
+        showNotice(`Mouvement ${proposal.record.reference} enregistré.${stockSyncedMessage}`)
+      }
+    } catch (error) {
+      console.error('Échec de validation de la proposition IA.', error)
+      showNotice('Impossible d’enregistrer cette action. Vérifiez vos permissions Firebase.')
+    }
+  }
+
+  function editAssistantProposal(proposal: AssistantActionProposal) {
+    if (proposal.kind === 'create_incident') {
+      setSection('Incidents')
+      setSelectedIncident(proposal.incident)
+    } else if (proposal.kind === 'create_maintenance') {
+      setSection('Maintenances')
+      setRecordEditor({ module: 'Maintenances', collection: 'module', record: proposal.record })
+    } else if (proposal.kind === 'create_toner_movement') {
+      setSection('Cartouches (stock)')
+      setStockTab('Mouvements de cartouches')
+      setRecordEditor({ module: 'Cartouches (stock)', collection: 'movements', record: proposal.record })
+    }
+  }
+
   async function sendChat(event?: FormEvent<HTMLFormElement>, presetQuestion?: string) {
     event?.preventDefault()
     const question = (presetQuestion ?? chatInput).trim()
     if (!question || assistantLoading) return
-    const userMessage = { role: 'user' as const, text: question }
+    const userMessage: ChatMessage = { role: 'user', text: question }
     const pendingMessages = [...chat, userMessage]
     setChat(pendingMessages)
     if (!presetQuestion) setChatInput('')
@@ -1176,34 +1283,64 @@ function Workspace({ user }: { user: User | null }) {
         }
       }
 
-      const retrieval = await findDocumentContext(docs, question)
-      const routed = buildRoutedAssistantContext({
-        question,
-        incidents,
-        operationalRecords,
-        tonerMovements,
-        personnel,
-        documents: docs,
-        documentContext: retrieval.context,
-        documentSources: retrieval.sources,
-      })
+      // Keep legacy document retrieval only for Storage-only docs without inlineText
+      const docsMissingInline = docs.filter(doc => !doc.inlineText && Boolean(doc.textPath))
+      const retrieval = docsMissingInline.length
+        ? await findDocumentContext(docsMissingInline, question)
+        : { context: '', sources: [] as string[] }
+
+      const routed = retrieval.context
+        ? buildRoutedAssistantContext({
+            question,
+            incidents: [],
+            operationalRecords: emptyOperationalData(),
+            tonerMovements: [],
+            personnel: [],
+            documents: [],
+            documentContext: retrieval.context,
+            documentSources: retrieval.sources,
+          })
+        : { context: '', sources: [] as string[] }
 
       const idToken = isRemote && user ? await user.getIdToken() : undefined
-      const answer = await askLocalAssistant(
+      const reply = await askLocalAssistant(
         pendingMessages.slice(-12).map(message => ({ role: message.role, content: message.text })),
         routed.context,
         idToken,
+        assistantWebSearch,
+        {
+          incidents,
+          operationalRecords,
+          tonerMovements,
+          personnel,
+          documents: docs,
+        },
       )
-      const completedMessages = [
-        ...pendingMessages,
-        { role: 'assistant' as const, text: answer, sources: routed.sources.length ? routed.sources : ['Données AGETIP en direct'] },
-      ]
+
+      const mergedSources = [...new Set([...reply.sources, ...routed.sources])]
+      const assistantMessage: ChatMessage = {
+        role: 'assistant',
+        text: reply.answer,
+        sources: mergedSources.length ? mergedSources : ['Serveur MCP AGETIP'],
+        ...(reply.webSources.length ? { webSources: reply.webSources } : {}),
+        ...(reply.toolTraces.length ? { toolTraces: reply.toolTraces } : {}),
+        ...(reply.proposals.length ? { proposals: reply.proposals } : {}),
+        ...(reply.meta ? { meta: reply.meta } : {}),
+      }
+      const completedMessages = [...pendingMessages, assistantMessage]
       setChat(completedMessages)
       try {
+        const persistedMessages = completedMessages.slice(-40).map(item => ({
+          role: item.role,
+          text: item.text,
+          ...(item.sources?.length ? { sources: item.sources } : {}),
+          ...(item.webSources?.length ? { webSources: item.webSources } : {}),
+          ...(item.toolTraces?.length ? { toolTraces: item.toolTraces } : {}),
+        }))
         if (isRemote && user) {
-          await saveUserRecord('assistant_chat', user.uid, { messages: completedMessages.slice(-40) })
+          await saveUserRecord('assistant_chat', user.uid, { messages: persistedMessages })
         } else {
-          localStorage.setItem('agetip-assistant-chat', JSON.stringify(completedMessages.slice(-40)))
+          localStorage.setItem('agetip-assistant-chat', JSON.stringify(persistedMessages))
         }
       } catch (error) {
         console.error('La réponse est disponible, mais son historique n’a pas pu être enregistré.', error)
@@ -1211,7 +1348,7 @@ function Workspace({ user }: { user: User | null }) {
       }
     } catch (error) {
       console.error('La réponse de l’assistant local a échoué.', error)
-      showNotice(error instanceof Error ? error.message : 'Impossible de joindre Ollama. Vérifiez le serveur et son modèle.')
+      showNotice(error instanceof Error ? error.message : 'Impossible de joindre le serveur MCP/IA. Vérifiez le backend et Ollama.')
       setChat(current => current.filter((message, index) => !(index === current.length - 1 && message === userMessage)))
     } finally {
       setAssistantLoading(false)
@@ -1260,7 +1397,7 @@ function Workspace({ user }: { user: User | null }) {
           return <button key={item.name} className={`nav-item ${item.name === 'Assistant IA' ? 'assistant-nav' : ''} ${section === item.name ? 'active' : ''}`} onClick={() => { setSection(item.name); setDrawerOpen(false) }}>
             <item.icon size={16}/>
             <span>{item.name}</span>
-            {item.name === 'Assistant IA' && <small>OLLAMA</small>}
+            {item.name === 'Assistant IA' && <small>MCP · IA</small>}
             {badge && <span className={`nav-badge ${badge.tone}`}>{badge.count > 99 ? '99+' : badge.count}</span>}
           </button>
         })}
@@ -1409,24 +1546,24 @@ function Workspace({ user }: { user: User | null }) {
             setAssistantDragActive(false)
             if (canManageDocuments) void uploadTrainingFiles(Array.from(event.dataTransfer.files ?? []))
           }}
-        ><div className="assistant-head"><div className="assistant-logo"><Sparkles size={21}/></div><div><h2>Assistant AGETIP</h2><p>Routage intelligent sur {incidents.length} fiche(s) d’incidents, tous les modules & {referenceDocuments.length} document(s) IA</p></div><span className="status-pill"><span/>{assistantStatus}</span></div>
+        ><div className="assistant-head"><div className="assistant-logo"><Sparkles size={21}/></div><div><h2>Assistant AGETIP · Serveur MCP</h2><p>Outils MCP en direct ({assistantToolsCount ?? 15} outils) sur {incidents.length} incident(s), tous les modules & {referenceDocuments.length} document(s) RAG</p></div><div className="assistant-head-right"><button type="button" className={`web-search-toggle ${assistantWebSearch ? 'is-active' : ''}`} onClick={() => setAssistantWebSearch(enabled => !enabled)} title="Autoriser l’outil MCP web_search à interroger des sources techniques externes"><Globe size={13}/><span>{assistantWebSearch ? 'Web actif' : 'Web désactivé'}</span></button><span className="status-pill"><span/>{assistantStatus}</span></div></div>
           {canManageDocuments && (
             <div className={`assistant-train-bar ${assistantDragActive ? 'is-dragging' : ''}`}>
               <CloudUpload size={15}/>
-              <span>Glissez-déposez des documents ici (PDF, Word, Excel, TXT, MD) pour enrichir la base de connaissances de l’IA ({referenceDocuments.length} document(s) indexé(s)).</span>
+              <span>Glissez-déposez des documents ici (PDF, Word, Excel, TXT, MD) pour enrichir la base RAG du serveur MCP ({referenceDocuments.length} document(s) indexé(s)).</span>
               <label className="button light small-button">
                 <Upload size={13}/>{uploadingDocs ? 'Indexation…' : 'Ajouter'}
                 <input type="file" className="visually-hidden" multiple accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,.markdown" disabled={uploadingDocs} onChange={event => { const f = Array.from(event.target.files ?? []); event.target.value = ''; void uploadTrainingFiles(f) }}/>
               </label>
             </div>
           )}
-          <div className="chat-history">{chat.map((message, index) => <div key={index} className={`chat-message ${message.role}`}><div className="chat-avatar">{message.role === 'assistant' ? <Sparkles size={15}/> : initials(profile.name)}</div><div className="chat-bubble">{message.text}{message.sources?.length ? <div className="source-note"><BookOpenText size={13}/> Sources routées : {message.sources.join(', ')}</div> : null}</div></div>)}{assistantLoading && <div className="chat-message assistant"><div className="chat-avatar"><Sparkles size={15}/></div><div className="chat-bubble">Ollama analyse l’historique des incidents, les modules et les documents AGETIP…</div></div>}</div>
+          <div className="chat-history">{chat.map((message, index) => <div key={index} className={`chat-message ${message.role}`}><div className="chat-avatar">{message.role === 'assistant' ? <Sparkles size={15}/> : initials(profile.name)}</div><div className="chat-bubble"><div className="chat-text">{message.text}</div>{message.toolTraces?.length ? <details className="mcp-trace-box"><summary><Cpu size={13}/><span>{message.toolTraces.length} outil(s) MCP exécuté(s){message.meta?.model ? ` · ${message.meta.model}` : ''}</span></summary><ul>{message.toolTraces.map((trace, tIdx) => <li key={`${trace.tool}-${tIdx}`} className={trace.ok ? 'is-ok' : 'is-err'}><code>{trace.tool}</code><span>{trace.summary}</span><small>{trace.durationMs} ms</small></li>)}</ul></details> : null}{message.proposals?.length ? <div className="proposal-stack">{message.proposals.map(proposal => { const status = proposalStates[proposal.id]; return <div key={proposal.id} className={`proposal-card ${status ? `is-${status}` : ''}`}><div className="proposal-head"><strong>{proposal.title}</strong><span>{proposal.summary}</span></div><p className="proposal-reason">{proposal.reason}</p>{status === 'applied' ? <div className="proposal-badge is-applied"><Check size={13}/> Enregistré dans AGETIP</div> : status === 'dismissed' ? <div className="proposal-badge is-dismissed">Proposition ignorée</div> : <div className="proposal-actions"><button type="button" className="button primary small-button" onClick={() => { void applyAssistantProposal(proposal) }}><Check size={13}/> Valider et enregistrer</button><button type="button" className="button light small-button" onClick={() => editAssistantProposal(proposal)}><Pencil size={13}/> Modifier avant création</button><button type="button" className="button light small-button" onClick={() => setProposalStates(prev => ({ ...prev, [proposal.id]: 'dismissed' }))}>Ignorer</button></div>}</div> })}</div> : null}{message.sources?.length ? <div className="source-note"><BookOpenText size={13}/> Sources MCP : {message.sources.join(', ')}</div> : null}{message.webSources?.length ? <div className="web-sources-box"><Globe size={13}/><span>Sources Web externes :</span>{message.webSources.map(src => <a key={src.url} href={src.url} target="_blank" rel="noopener noreferrer" className="web-source-link">{src.title}<ExternalLink size={11}/></a>)}</div> : null}</div></div>)}{assistantLoading && <div className="chat-message assistant"><div className="chat-avatar"><Sparkles size={15}/></div><div className="chat-bubble">Le serveur MCP exécute les outils AGETIP et synthétise la réponse…</div></div>}</div>
           <div className="assistant-prompts" aria-label="Suggestions rapides">
             {[
               `Analyse les incidents de ${new Date().getFullYear()} : causes fréquentes, solutions qui ont marché et temps moyen de résolution.`,
               'Comment régler une panne réseau ou messagerie selon nos fiches d’incidents passées ?',
-              'Fais un point complet sur les équipements en panne, les cartouches basses et les maintenances à venir.',
-              'Résume les factures SONATEL et les collaborateurs concernés par les incidents ouverts.',
+              'Fais un point complet sur les alertes critiques, équipements en panne, cartouches basses et maintenances à venir.',
+              'Prépare une fiche d’incident pour une coupure climatisation sur CLIM-05 en salle serveur.',
             ].map(prompt => (
               <button key={prompt} type="button" className="assistant-prompt-chip" disabled={assistantLoading} onClick={() => { void sendChat(undefined, prompt) }}>
                 <Zap size={12}/>
@@ -1434,8 +1571,8 @@ function Workspace({ user }: { user: User | null }) {
               </button>
             ))}
           </div>
-          <form className="chat-form" onSubmit={event => { void sendChat(event) }}><input value={chatInput} onChange={event => setChatInput(event.target.value)} placeholder="Demandez une cause, une solution d’incident, un délai de résolution, une facture ou une procédure…" /><button className="button primary" disabled={assistantLoading || !chatInput.trim()} type="submit"><ArrowDownToLine className="send-icon" size={16}/>{assistantLoading ? 'Analyse…' : 'Envoyer'}</button></form>
-          <div className="assistant-note"><ShieldCheck size={15}/>L’assistant route automatiquement les fiches d’incidents, modules AGETIP et documents d’entraînement vers votre serveur Ollama local. {isRemote ? 'Historique synchronisé avec votre compte.' : 'Historique local.'}</div>
+          <form className="chat-form" onSubmit={event => { void sendChat(event) }}><input value={chatInput} onChange={event => setChatInput(event.target.value)} placeholder="Demandez une analyse, un diagnostic, un contrôle SONATEL ou la création guidée d’une fiche…" /><button className="button primary" disabled={assistantLoading || !chatInput.trim()} type="submit"><ArrowDownToLine className="send-icon" size={16}/>{assistantLoading ? 'MCP…' : 'Envoyer'}</button></form>
+          <div className="assistant-note"><ShieldCheck size={15}/>L’assistant interroge dynamiquement le serveur MCP AGETIP (RBAC appliqué par rôle, RAG hybride et validation humaine avant toute création). {isRemote ? 'Historique synchronisé avec votre compte.' : 'Historique local.'}</div>
         </section>}
         {section === 'Documents et outils' && <DocumentsPanel
           files={referenceDocuments}
